@@ -1,0 +1,101 @@
+<p align="center">
+  <img src="images/icon.png" alt="Farm Dev Helper icon" width="256"/>
+</p>
+
+<h1 align="center">FS25 Farm Dev Helper</h1>
+
+A single-player helper mod for Farming Simulator 25 for setting up a farm quickly, for testing or for building
+a save. You can cut a field and leave its grass, hay or straw lying in windrows, bring in a stack of full bales,
+or fill a silage pit, all from one menu.
+
+> **This is a development tool.** It changes your field, puts bales down and fills pits the moment you pick an
+> option, and there is no undo. Back up your savegame before you use it.
+
+## Installation
+
+1. Zip the contents of this folder so that `modDesc.xml` is at the top of the zip, and name it
+   `FS25_FarmDevHelper.zip`.
+2. Put the zip in your Farming Simulator 25 `mods` folder.
+3. Enable **Farm Dev Helper** when you start or load a save.
+
+It works in single-player, or for the host of a game. Multiplayer is not supported.
+
+## The menu
+
+Press **Alt+Y** while you're on foot. You can change the key under **Controls**, where it's called *Farm Dev
+Helper menu*. The menu has three pages.
+
+### Cut this field and drop windrows
+
+Stand in a field and pick what to leave on it. The tool cuts the crop the way a harvest would, clears any old
+heaps or windrows on the field, then drops the windrows.
+
+| Growing on the field | What you can leave |
+|---|---|
+| Grass | grass, hay, or nothing (cut only) |
+| Wheat, barley, oat (any crop with straw) | straw, or nothing (cut only) |
+| Any other crop | nothing (cut only) |
+| Nothing | grass, hay or straw, without cutting |
+
+Then pick how to leave it:
+
+- **Spread over the whole field**
+- **Rows every 10 ft (3.05 m)**
+- **Rows every 10 ft, and a headland row round the outside**
+- **Rows every 30 ft (9.14 m)**
+- **Rows every 30 ft, and a headland row round the outside**
+
+Rows run the way you're facing. Each row holds what would have been cut either side of it, so the whole field
+gives about the same amount of grass or straw whichever spacing you pick.
+
+The headland row follows the field edge half a row spacing in, and the rows across stop where its strip starts.
+If a field is too narrow for rows inside the headland, the headland row takes the whole field.
+
+### Bring in a stack of bales
+
+Pick what's in the bales (silage, grass, hay or straw), the bale size and how many (1 to 48). The stack goes
+down just in front of you, so face some clear ground. Every round and square bale size in the game is offered,
+including bales added by other mods.
+
+- Bales come out full.
+- Silage bales come wrapped in black, already fermented.
+- Square bales lie flat, up to 3 high.
+- Round bales lie on their sides, round faces towards you, in a 2-high pyramid. Bigger stacks get more
+  pyramids, one behind the other.
+
+### Silage pit (nearest)
+
+Works on the bunker silo nearest the camera. It can fill the pit with covered, fermented silage, fill it to
+2.0, 2.3, 2.6 or 3.0 m, empty it, or show the walls it measured and the heap it plans for 30 seconds.
+
+The fill stays inside the walls, has a smooth rolled face where the side walls end, and is rounded off towards
+each wall.
+
+Some pits, like the Highlands clamp, have thin walls that a heap shows through. The mod keeps a pit it has
+filled clear of those walls, and re-marks them each time the game rebuilds them, so **keep the mod enabled
+while you use that pit.** The pits it looks after are kept in `modSettings/FS25_FarmDevHelper.xml`.
+
+## Console commands
+
+Open the console with `~`.
+
+| Command | What it does |
+|---|---|
+| `fdhMenu` | opens the menu |
+| `fdhField` | shows what you can do on the field you're standing in |
+| `fdhField grass 30 headland` | cuts the field and drops grass in rows every 30 ft, with a headland row. Use `grass`, `hay`, `straw` or `cut`, then `spread`, `10` or `30`, and optionally `headland` |
+| `fdhBales silage round 12` | brings in 12 round silage bales. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, the count, and optionally a size number (the command lists the sizes) |
+| `bunkerFill` | fills the nearest pit to just under its walls |
+| `bunkerFill 2.6` | fills the nearest pit to 2.6 m, or empties and refills a pit this mod filled |
+| `bunkerFill gap 0.3` | keeps the heap 0.3 m off each wall (default 0.4), then refills |
+| `bunkerFill edge 0.6` | rounds the heap top down 0.6 m towards each wall (default 1.0), then refills |
+| `bunkerFill walls` | only measures the pit and prints what it found |
+| `bunkerFill show` | draws the measured walls and the planned heap for 30 s |
+| `bunkerFill block` | makes the nearest pit's walls hold heaps back, without filling it |
+| `bunkerFill forget` | stops looking after the nearest pit's walls |
+| `bunkerFill clear` | empties the nearest pit, and any chaff spilled around it |
+| `bunkerFill list` | lists every pit with its distance, state and fill level |
+
+## Credits
+
+Made by ConGan98.

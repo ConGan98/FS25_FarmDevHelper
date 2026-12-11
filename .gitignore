@@ -1,0 +1,20 @@
+# OS / editor cruft
+desktop.ini
+Thumbs.db
+ehthumbs.db
+.DS_Store
+*~
+*.bak
+*.tmp
+.vscode/
+.idea/
+
+# Claude Code local files
+CLAUDE.md
+.claude/
+
+# Build output (zip the folder contents to ship; don't commit the zip)
+*.zip
+
+# Game logs
+*.log
