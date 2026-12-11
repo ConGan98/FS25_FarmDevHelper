@@ -18,6 +18,7 @@
 --     spacing in, and the rows across stop a whole spacing in from the edge.
 --     The headland row carries the strip between the edge and the rows (all
 --     of a field too narrow for rows inside it).
+--   * the same rows are where BaleStackCore leaves a field's bales.
 
 FieldDropCore = {}
 local F = FieldDropCore
@@ -36,6 +37,19 @@ F.SPACINGS = {
         headland = true, text = "in rows every 30 ft and a headland row"}
 }
 
+-- how heavy a crop: the litres left on the ground, times what the field gives.
+-- More litres make a bigger heap; its flat top widens with the square root,
+-- so a heavier row comes out fuller, not just taller (not for spread, whose
+-- strips already cover the field).
+F.WEIGHTS = {
+    {factor = 1, label = "Normal: what the field gives"},
+    {factor = 1.5, label = "Heavy: 1.5 times as much in every row"},
+    {factor = 2, label = "Very heavy: twice as much"},
+    {factor = 3, label = "Huge: 3 times as much"}
+}
+F.MIN_WEIGHT = 0.5
+F.MAX_WEIGHT = 5
+
 -- what an empty field can be given (nothing growing to cut)
 F.MATERIALS = {
     {key = "grass", name = "grass", fillType = "GRASS_WINDROW", fruit = "GRASS", fallbackLitres = 4.37},
@@ -51,6 +65,7 @@ F.MAX_CARRY_METRES = 20   -- undropped litres carried along a row, in metres of 
 
 F.job = nil
 F.lastSpacing = 5
+F.lastWeight = 1
 
 local function log(fmt, ...)
     FarmDevHelper.log("field: " .. fmt, ...)
@@ -176,6 +191,10 @@ function F.cropOf(field)
     end
     return best
 end
+
+F.polygonOf = polygonOf
+F.isInside = isInside
+F.fieldName = fieldName
 
 local function cropName(fruit)
     if fruit.fillType ~= nil and fruit.fillType.title ~= nil then
@@ -385,29 +404,15 @@ local function cutField(field, choice)
     g_fieldManager:addFieldUpdateTask(task, true)
 end
 
--- choice from choicesFor, spacing from F.SPACINGS (nil for cut only)
-function F.start(field, choice, spacing, dx, dz)
-    if F.job ~= nil then
-        return false, "still dropping on " .. F.job.fieldName .. ", wait a moment"
-    end
-    local length = math.sqrt(dx * dx + dz * dz)
-    if length < 0.001 then
-        return false, "could not tell which way you are facing"
-    end
-    dx, dz = dx / length, dz / length
-
-    cutField(field, choice)
-
+-- the rows (and headland row) a field is raked into, running along (dx, dz):
+-- paths of points, each with the litres per metre of row it carries. Also how
+-- many rows across, and whether there is a headland row. radius: the heap's
+-- half-width (spacing.radius when nil).
+function F.rowPaths(field, spacing, dx, dz, litresPerSqm, radius)
+    radius = radius or spacing.radius
     local name = fieldName(field)
-    local did = choice.cut and "cut" or "cleared of old heaps"
-    if choice.material == nil or spacing == nil then
-        local text = string.format("%s %s", name, did)
-        log("%s", text)
-        return true, text
-    end
-
     local outline = polygonOf(field)
-    local litresPerMetre = choice.material.litresPerSqm * spacing.spacing
+    local litresPerMetre = litresPerSqm * spacing.spacing
     local paths = {}
 
     -- the headland row first, as the edge is mowed first
@@ -415,7 +420,7 @@ function F.start(field, choice, spacing, dx, dz)
     if spacing.headland then
         headland = F.insetPolygon(outline, spacing.spacing * 0.5)
         if headland ~= nil then
-            table.insert(paths, {points = headland})
+            table.insert(paths, {points = headland, headland = true, litresPerMetre = litresPerMetre})
         else
             log("%s is too narrow for a headland row", name)
         end
@@ -442,27 +447,74 @@ function F.start(field, choice, spacing, dx, dz)
         end
         local loop = pathLength(headland)
         if loop > 0 then
-            paths[1].litresPerMetre = math.max(strip, 0) * choice.material.litresPerSqm / loop
+            paths[1].litresPerMetre = math.max(strip, 0) * litresPerSqm / loop
         end
     else
-        local inner = F.insetPolygon(outline, spacing.radius)
+        local inner = F.insetPolygon(outline, radius)
         if inner ~= nil then
             table.remove(inner)
-            rowOutline, margin = inner, math.max(F.HEADLAND - spacing.radius, 0.25)
+            rowOutline, margin = inner, math.max(F.HEADLAND - radius, 0.25)
         end
     end
     local rows = rowOutline ~= nil and F.makeRows(rowOutline, dx, dz, spacing.spacing, margin) or {}
     for _, row in ipairs(rows) do
-        table.insert(paths, {points = {
+        table.insert(paths, {litresPerMetre = litresPerMetre, points = {
             {x = row.o * -dz + row.t1 * dx, z = row.o * dx + row.t1 * dz},
             {x = row.o * -dz + row.t2 * dx, z = row.o * dx + row.t2 * dz}
         }})
     end
+    return paths, #rows, headland ~= nil
+end
+
+F.cutField = cutField
+
+-- the heap half-width for rows of this crop weight
+function F.radiusFor(spacing, factor)
+    if spacing.key == "spread" then
+        return spacing.radius
+    end
+    return math.min(spacing.radius * math.sqrt(factor), spacing.spacing * 0.3)
+end
+
+local function weightText(factor)
+    if factor == 1 then
+        return ""
+    end
+    return string.format(", %gx the crop", factor)
+end
+
+-- choice from choicesFor, spacing from F.SPACINGS (nil for cut only), factor:
+-- how heavy a crop (1 = what the field gives)
+function F.start(field, choice, spacing, dx, dz, factor)
+    factor = factor or 1
+    if F.job ~= nil then
+        return false, "still dropping on " .. F.job.fieldName .. ", wait a moment"
+    end
+    local length = math.sqrt(dx * dx + dz * dz)
+    if length < 0.001 then
+        return false, "could not tell which way you are facing"
+    end
+    dx, dz = dx / length, dz / length
+
+    cutField(field, choice)
+
+    local name = fieldName(field)
+    local did = choice.cut and "cut" or "cleared of old heaps"
+    if choice.material == nil or spacing == nil then
+        local text = string.format("%s %s", name, did)
+        log("%s", text)
+        return true, text
+    end
+
+    local litresPerSqm = choice.material.litresPerSqm * factor
+    local litresPerMetre = litresPerSqm * spacing.spacing
+    local radius = F.radiusFor(spacing, factor)
+    local paths, rowCount, hasHeadland = F.rowPaths(field, spacing, dx, dz, litresPerSqm, radius)
     if #paths == 0 then
         return false, string.format("%s %s, but it is too small for rows", name, did)
     end
 
-    local rowText = string.format("%d rows%s", #rows, headland ~= nil and " and a headland row" or "")
+    local rowText = string.format("%d rows%s", rowCount, hasHeadland and " and a headland row" or "")
     F.job = {
         fieldName = name,
         did = did,
@@ -474,15 +526,17 @@ function F.start(field, choice, spacing, dx, dz)
         fillTypeIndex = choice.material.fillTypeIndex,
         material = choice.material.name,
         litresPerMetre = litresPerMetre,
-        radius = spacing.radius,
+        radius = radius,
         spacingText = spacing.text,
+        weightText = weightText(factor),
         lineOffset = 0,
         carry = 0,
         planned = 0,
         dropped = 0
     }
-    local text = string.format("%s %s, dropping %s %s (%s)...", name, did, choice.material.name, spacing.text, rowText)
-    log("%s, %.1f l per m of row", text, litresPerMetre)
+    local text = string.format("%s %s, dropping %s %s (%s%s)...", name, did, choice.material.name, spacing.text, rowText,
+        weightText(factor))
+    log("%s, %.1f l per m of row, heap half-width %.2f m", text, litresPerMetre, radius)
     return true, text
 end
 
@@ -549,8 +603,8 @@ end
 
 function F.finish(job)
     F.job = nil
-    local text = string.format("%s %s: %s l of %s %s (%s)", job.fieldName, job.did,
-        thousands(job.dropped), job.material, job.spacingText, job.rowText)
+    local text = string.format("%s %s: %s l of %s %s (%s%s)", job.fieldName, job.did,
+        thousands(job.dropped), job.material, job.spacingText, job.rowText, job.weightText or "")
     if job.planned > 0 and job.dropped < job.planned * 0.9 then
         text = text .. string.format(", %d%% of the %s l planned", math.floor(100 * job.dropped / job.planned), thousands(job.planned))
     end
@@ -606,13 +660,24 @@ function F.openMenu()
             "Rows run the way you are facing now. Old heaps on the field are cleared first.",
             spacingLabels, function(spacingIndex)
                 F.lastSpacing = spacingIndex
-                local ok, result = F.start(field, choice, F.SPACINGS[spacingIndex], facing())
-                notify(result, not ok)
+                local weightLabels = {}
+                for i, weight in ipairs(F.WEIGHTS) do
+                    weightLabels[i] = weight.label
+                end
+                FarmDevHelper.choose("How heavy a crop?",
+                    "A heavier crop leaves bigger windrows: more " .. choice.material.name .. " in every row than the field would really give.",
+                    weightLabels, function(weightIndex)
+                        F.lastWeight = weightIndex
+                        local dx, dz = facing()
+                        local ok, result = F.start(field, choice, F.SPACINGS[spacingIndex], dx, dz,
+                            F.WEIGHTS[weightIndex].factor)
+                        notify(result, not ok)
+                    end, F.lastWeight)
             end, F.lastSpacing)
     end)
 end
 
--- fdhField [grass|hay|straw|cut] [spread|10|30] [headland]   (or 10h, 30h)
+-- fdhField [grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]   (or 10h, 30h; 2x works too)
 function F.consoleCommand(...)
     local words = {}
     for i = 1, select("#", ...) do
@@ -635,7 +700,7 @@ function F.consoleCommand(...)
     for i, choice in ipairs(choices) do
         keys[i] = choice.key
     end
-    local usage = string.format("%s, %s. Usage: fdhField <%s> [spread|10|30] [headland]", fieldName(field),
+    local usage = string.format("%s, %s. Usage: fdhField <%s> [spread|10|30] [headland] [x1.5|x2|x3]", fieldName(field),
         crop ~= nil and ("growing " .. crop) or "nothing growing", table.concat(keys, "|"))
     if #words == 0 then
         return usage
@@ -651,9 +716,22 @@ function F.consoleCommand(...)
         return "not on this field: " .. words[1] .. ". " .. usage
     end
     local spacing = nil
+    local factor = 1
     if choice.material ~= nil then
-        local key = words[2] or "spread"
-        if (words[3] == "headland" or words[3] == "h") and (key == "10" or key == "30") then
+        local key, headland = nil, false
+        for i = 2, #words do
+            local word = words[i]
+            local weight = string.match(word, "^x(%d*%.?%d+)$") or string.match(word, "^(%d*%.?%d+)x$")
+            if weight ~= nil then
+                factor = tonumber(weight)
+            elseif word == "headland" or word == "h" then
+                headland = true
+            else
+                key = word
+            end
+        end
+        key = key or "spread"
+        if headland and (key == "10" or key == "30") then
             key = key .. "h"
         end
         for _, s in ipairs(F.SPACINGS) do
@@ -664,7 +742,11 @@ function F.consoleCommand(...)
         if spacing == nil then
             return "spacing must be spread, 10, 30, 10h or 30h. " .. usage
         end
+        if factor == nil or factor < F.MIN_WEIGHT or factor > F.MAX_WEIGHT then
+            return string.format("a heavier crop is x%g to x%g. %s", F.MIN_WEIGHT, F.MAX_WEIGHT, usage)
+        end
     end
-    local _, result = F.start(field, choice, spacing, facing())
+    local dx, dz = facing()
+    local _, result = F.start(field, choice, spacing, dx, dz, factor)
     return result
 end

@@ -5,11 +5,12 @@
 <h1 align="center">FS25 Farm Dev Helper</h1>
 
 A single-player helper mod for Farming Simulator 25 for setting up a farm quickly, for testing or for building
-a save. You can cut a field and leave its grass, hay or straw lying in windrows, bring in a stack of full bales,
-or fill a silage pit, all from one menu.
+a save. You can cut a field and leave its grass, hay or straw lying in windrows, bale a field with the bales
+left where a baler drops them, bring in a stack of full bales, or fill a silage pit, all from one menu.
 
 > **This is a development tool.** It changes your field, puts bales down and fills pits the moment you pick an
-> option, and there is no undo. Back up your savegame before you use it.
+> option. Bales can be taken away again, but a cut field can't be put back. Back up your savegame before you
+> use it.
 
 ## Installation
 
@@ -23,7 +24,7 @@ It works in single-player, or for the host of a game. Multiplayer is not support
 ## The menu
 
 Press **Alt+Y** while you're on foot. You can change the key under **Controls**, where it's called *Farm Dev
-Helper menu*. The menu has three pages.
+Helper menu*. The menu has four pages.
 
 ### Cut this field and drop windrows
 
@@ -50,6 +51,36 @@ gives about the same amount of grass or straw whichever spacing you pick.
 
 The headland row follows the field edge half a row spacing in, and the rows across stop where its strip starts.
 If a field is too narrow for rows inside the headland, the headland row takes the whole field.
+
+Last, pick **how heavy a crop**, for bigger windrows:
+
+- **Normal:** what the field gives
+- **Heavy:** 1.5 times as much in every row
+- **Very heavy:** twice as much
+- **Huge:** 3 times as much
+
+A heavier crop puts more in every row at the same spacing, more than the field would really give, and the rows
+come out wider as well as taller.
+
+### Bale this field
+
+Stand in a field and pick what to bale. A grass field gives **silage bales** (black wrap, already fermented),
+**grass bales** (to wrap yourself) or **hay bales**, and a wheat, barley or oat field gives **straw bales**. A
+field with nothing growing can be given any of them. Then pick the rows the baler follows (every 10 ft or
+30 ft, with or without a headland row) and the bale size. Each size shows how many bales the field will give.
+
+The tool cuts the field, as the windrow page does, and leaves the bales where a baler following the rows would
+drop them:
+
+- one bale each time the baler has picked up a bale's worth, carrying on from one row into the next, so the
+  number of bales matches what the field yields;
+- round bales with their round faces to the sides, square bales lying along the row;
+- a bale that would land on a parked vehicle, a pallet, a bale already there, you or over the field edge moves
+  a little along its row, or is left out if there's no room;
+- at most 400 bales on one field. For small square bales on a big field, pick a bigger bale.
+
+**Take away the last bales brought in** is on this page as well, and takes the field's bales away again. The
+cut can't be undone. On a steep slope, round bales can roll away, as they can from a real baler.
 
 ### Bring in a stack of bales
 
@@ -93,7 +124,9 @@ Open the console with `~`.
 | `fdhMenu` | opens the menu |
 | `fdhField` | shows what you can do on the field you're standing in |
 | `fdhField grass 30 headland` | cuts the field and drops grass in rows every 30 ft, with a headland row. Use `grass`, `hay`, `straw` or `cut`, then `spread`, `10` or `30`, and optionally `headland` |
+| `fdhField grass 30 x2` | the same with a heavier crop: twice as much in every row. Anything from `x0.5` to `x5` |
 | `fdhBales silage round 12` | brings in 12 round silage bales. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, the count, and optionally a size number (the command lists the sizes). Near a stack of the same bales it adds to it; add `new` for a new stack instead |
+| `fdhBales field silage round 30 headland` | bales the field you're standing in. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, `10` or `30` for the rows, optionally `headland`, and optionally a size number. The command lists the sizes with how many bales each would give |
 | `fdhBales undo` | takes away the last bales brought in |
 | `bunkerFill` | fills the nearest pit to just under its walls |
 | `bunkerFill 2.6` | fills the nearest pit to 2.6 m, or empties and refills a pit this mod filled |

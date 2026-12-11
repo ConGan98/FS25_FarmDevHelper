@@ -3,13 +3,15 @@
 --
 --   Alt+Y on foot (rebind it under Controls) opens the menu:
 --     Cut this field and drop windrows   FieldDropCore.lua
+--     Bale this field                    BaleStackCore.lua (bales left on the field)
 --     Bring in a stack of bales          BaleStackCore.lua
 --     Silage pit (nearest)               BunkerFillCore.lua
 --
 --   Console:
 --     fdhMenu                                   open the menu
---     fdhField [grass|hay|straw|cut] [spread|10|30] [headland]
+--     fdhField [grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]
 --     fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
+--     fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]
 --     fdhBales undo                             take away the last bales brought in
 --     bunkerFill [height|gap|edge|walls|show|block|forget|clear|list]
 --
@@ -89,6 +91,7 @@ end
 
 M.MAIN_ITEMS = {
     {label = "Cut this field and drop windrows", open = function() FieldDropCore.openMenu() end},
+    {label = "Bale this field (bales left where a baler drops them)", open = function() BaleStackCore.openFieldMenu() end},
     {label = "Bring in a stack of bales", open = function() BaleStackCore.openMenu() end},
     {label = "Silage pit (nearest)", open = function() M.openBunkerMenu() end}
 }
@@ -179,9 +182,9 @@ end
 function M:loadMap()
     addConsoleCommand("fdhMenu", "Opens the Farm Dev Helper menu (Alt+Y on foot)", "consoleMenu", M)
     addConsoleCommand("fdhField", "Cuts the field you stand in and drops windrows", "consoleField", M,
-        "[grass|hay|straw|cut] [spread|10|30] [headland]")
-    addConsoleCommand("fdhBales", "Brings in a stack of bales in front of you", "consoleBales", M,
-        "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | undo")
+        "[grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]")
+    addConsoleCommand("fdhBales", "Brings in a stack of bales in front of you, or bales the field you stand in", "consoleBales", M,
+        "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number] | undo")
     addConsoleCommand("bunkerFill", "Fills the nearest bunker silo with covered, fermented silage", "consoleBunkerFill", M,
         "[height|gap|edge|walls|show|block|forget|clear|list]")
     BunkerFillCore.watched = nil

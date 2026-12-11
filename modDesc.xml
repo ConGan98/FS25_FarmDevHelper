@@ -8,13 +8,15 @@
     <description>
         <en><![CDATA[Single-player helper for setting up a farm quickly. Press Alt+Y on foot (change it under Controls) for the menu:
 
-Cut this field and drop windrows: stand in a grass, wheat, barley or oat field and it is cut, as a harvest would cut it, and its grass, hay or straw is left on the ground: spread over the field, or in rows every 10 ft or every 30 ft, running the way you are facing, with or without a headland row round the outside. On a bare field it drops grass, hay or straw without cutting.
+Cut this field and drop windrows: stand in a grass, wheat, barley or oat field and it is cut, as a harvest would cut it, and its grass, hay or straw is left on the ground: spread over the field, or in rows every 10 ft or every 30 ft, running the way you are facing, with or without a headland row round the outside, and with a normal or a heavier crop (1.5, 2 or 3 times as much, for bigger windrows). On a bare field it drops grass, hay or straw without cutting.
+
+Bale this field: the field is cut and its bales are left where a baler following the rows would drop them, as many as the field yields: silage (black wrap), grass, hay or straw, round or square, any size. They miss vehicles and bales already there, and can be taken away again.
 
 Bring in a stack of bales: silage (black wrap), grass, hay or straw, any round or square size the game or a bale mod has, from 1 to 48 bales, stacked just in front of you: square bales flat, up to 3 high, round bales on their sides in a pyramid. Near a stack you brought in, new bales of the same kind can go on it, and the last bales brought in can be taken away again.
 
 Silage pit: fills the bunker silo nearest the camera with covered, fermented silage, refills it at another height, or empties it.
 
-Console: fdhMenu, fdhField, fdhBales (and fdhBales undo), and bunkerFill (gap, edge, walls, show, block, forget, clear, list).
+Console: fdhMenu, fdhField, fdhBales (and fdhBales field, fdhBales undo), and bunkerFill (gap, edge, walls, show, block, forget, clear, list).
 
 Some pits (the Highlands clamp) have thin walls that heap shows through. This mod keeps a filled pit's heap just off those walls, so leave it switched on while you use the pit. Save the game after using it.]]></en>
     </description>
