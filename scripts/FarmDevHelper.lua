@@ -9,7 +9,8 @@
 --   Console:
 --     fdhMenu                                   open the menu
 --     fdhField [grass|hay|straw|cut] [spread|10|30] [headland]
---     fdhBales <silage|grass|hay|straw> [round|square] [count] [size number]
+--     fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
+--     fdhBales undo                             take away the last bales brought in
 --     bunkerFill [height|gap|edge|walls|show|block|forget|clear|list]
 --
 -- source() reads each file once per game session, so script changes need a
@@ -180,10 +181,11 @@ function M:loadMap()
     addConsoleCommand("fdhField", "Cuts the field you stand in and drops windrows", "consoleField", M,
         "[grass|hay|straw|cut] [spread|10|30] [headland]")
     addConsoleCommand("fdhBales", "Brings in a stack of bales in front of you", "consoleBales", M,
-        "<silage|grass|hay|straw> [round|square] [count] [size number]")
+        "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | undo")
     addConsoleCommand("bunkerFill", "Fills the nearest bunker silo with covered, fermented silage", "consoleBunkerFill", M,
         "[height|gap|edge|walls|show|block|forget|clear|list]")
     BunkerFillCore.watched = nil
+    BaleStackCore.reset()
     M.watchTimer = M.FIRST_WATCH_DELAY
     M.watchFailed = false
     M.queue = {}
@@ -240,7 +242,7 @@ function M:deleteMap()
         M.bunkerShow = nil
     end
     FieldDropCore.job = nil
-    BaleStackCore.job = nil
+    BaleStackCore.reset()
     BunkerFillCore.watched = nil
     M.queue = {}
 end

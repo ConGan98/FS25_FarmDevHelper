@@ -17,7 +17,12 @@
 --     behind the first, end to end. A round bale's round axis is its local z
 --     (the game's object storage turns one 90 degrees about x to stand it up);
 --   * a few bales a frame, bottom layer first, with a short pause before each
---     layer so the one below has settled.
+--     layer so the one below has settled;
+--   * near a stack of the same bales brought in this session, new bales can
+--     go on that stack instead: into its free places, then more pyramids or
+--     rows behind it, the same shape;
+--   * the last bales brought in can be taken away again (the last 20 lots,
+--     this session only: a save reloads bales as new objects).
 
 BaleStackCore = {}
 local B = BaleStackCore
@@ -41,8 +46,12 @@ B.PER_FRAME = 3      -- bales made per frame
 B.LAYER_PAUSE = 400  -- ms before each layer after the first
 B.ROUND_LAYERS = 2   -- rows in a round bale pyramid (the one in the photo)
 B.ROUND_ACROSS = 10  -- most bales side by side in a pyramid's bottom row
+B.ADD_REACH = 25     -- m from a stack's nearest bale within which bales can go on it
+B.HISTORY = 20       -- lots of bales remembered for taking away again
 
 B.job = nil
+B.stacks = {}        -- stacks brought in this session
+B.history = {}       -- each lot brought in, newest last: {stack, bales, text, time, adding}
 B.last = {material = 1, size = {}, count = 6}
 
 local function log(fmt, ...)
@@ -106,8 +115,14 @@ function B.balesFor(fillTypeIndex)
 end
 
 ---------------------------------------------------------------------------
--- the stack
+-- the stack: a fixed grid of slots, so more bales can go on it later
 ---------------------------------------------------------------------------
+-- A stack is made of units side by side away from the player: pyramids of
+-- round bales, or rows of square bale columns. Each unit has layers, and
+-- each layer has places across. A new stack fills them layer by layer over
+-- all its units, the way the first version laid them; bales added later go
+-- into the free places of the units there (bottom first), then into new
+-- units behind, the same shape.
 
 local function groundUnder(x, z, halfAcross, halfAlong, rx, rz, fx, fz)
     local top = -math.huge
@@ -119,52 +134,6 @@ local function groundUnder(x, z, halfAcross, halfAlong, rx, rz, fx, fz)
     return top
 end
 
--- square bales: flat, long side (local z) pointing away from the player, in
--- columns up to their stack height
-local function squareLayout(bale, count, px, pz, fx, fz)
-    local yaw = MathUtil.getYRotationFromDirection(fx, fz)
-    local across, along, height = bale.width, bale.length, bale.height
-    local maxLayers = math.max(1, bale.maxStackHeight or 3)
-
-    local layers = math.min(maxLayers, count)
-    local perLayer = math.ceil(count / layers)
-    -- a roughly square footprint
-    local cols = math.max(1, math.ceil(math.sqrt(perLayer * along / across)))
-    cols = math.min(cols, perLayer)
-    local rows = math.ceil(perLayer / cols)
-
-    local rx, rz = fz, -fx -- sideways
-    local stepAcross, stepAlong, stepUp = across + B.GAP, along + B.GAP, height + B.GAP
-
-    -- one ground height per column, under every layer of it
-    local spots = {}
-    local columns = {}
-    for r = 0, rows - 1 do
-        for c = 0, cols - 1 do
-            local sideways = (c - (cols - 1) * 0.5) * stepAcross
-            local ahead = B.DISTANCE + along * 0.5 + r * stepAlong
-            local x = px + fx * ahead + rx * sideways
-            local z = pz + fz * ahead + rz * sideways
-            local ground = groundUnder(x, z, across * 0.5, along * 0.5, rx, rz, fx, fz)
-            table.insert(columns, {x = x, z = z, ground = ground})
-        end
-    end
-    for layer = 0, layers - 1 do
-        for _, column in ipairs(columns) do
-            if #spots < count then
-                table.insert(spots, {
-                    x = column.x,
-                    y = column.ground + B.LIFT + layer * stepUp + height * 0.5,
-                    z = column.z,
-                    rx = 0, ry = yaw, rz = 0,
-                    layer = layer
-                })
-            end
-        end
-    end
-    return spots, string.format("%d layer(s) of %d across x %d deep", layers, cols, rows)
-end
-
 -- how many bales a pyramid with `across` in its bottom row holds
 local function pyramidHolds(across, layers)
     local total = 0
@@ -174,74 +143,250 @@ local function pyramidHolds(across, layers)
     return total
 end
 
--- round bales: on their sides, round faces towards the player, in pyramids.
--- Each upper bale sits in the hollow between the two below it, touching both.
-local function roundLayout(bale, count, px, pz, fx, fz)
-    local yaw = MathUtil.getYRotationFromDirection(fx, fz) -- local z, the round axis, points away
-    local d, length = bale.diameter, bale.width
-    local layers = math.max(1, math.min(bale.maxStackHeight or B.ROUND_LAYERS, B.ROUND_LAYERS))
-
-    -- as few pyramids as fit, then as narrow as they can be
-    local pyramids = 1
-    while pyramidHolds(B.ROUND_ACROSS, layers) * pyramids < count do
-        pyramids = pyramids + 1
-    end
-    local across = 1
-    while pyramidHolds(across, layers) * pyramids < count do
-        across = across + 1
-    end
-
-    local rx, rz = fz, -fx -- sideways
-    local step = d + B.ROUND_GAP
-    local rise = math.sqrt(math.max(d * d - (step * 0.5) ^ 2, 0)) -- centre to centre, one layer up
-
-    -- every pyramid sits on one level: the highest ground under its bottom row
-    local bases = {}
-    for p = 0, pyramids - 1 do
-        local ahead = B.DISTANCE + length * 0.5 + p * (length + B.GAP)
-        local ground = -math.huge
-        for j = 0, across - 1 do
-            local sideways = (j - (across - 1) * 0.5) * step
-            local x = px + fx * ahead + rx * sideways
-            local z = pz + fz * ahead + rz * sideways
-            ground = math.max(ground, groundUnder(x, z, d * 0.5, length * 0.5, rx, rz, fx, fz))
+-- a stack's shape for `count` bales in front of the player at (px, pz), facing (fx, fz)
+local function newStack(bale, count, px, pz, fx, fz)
+    local s = {
+        xmlFilename = bale.xmlFilename,
+        isRound = bale.isRoundbale and true or false,
+        px = px, pz = pz, fx = fx, fz = fz,
+        rx = fz, rz = -fx, -- sideways
+        yaw = MathUtil.getYRotationFromDirection(fx, fz), -- local z (a round bale's round axis) points away
+        slots = {},  -- place key -> the bale put there
+        ground = {}, -- ground under each unit (or column), worked out once
+        made = 0     -- bales made into it over its life
+    }
+    if s.isRound then
+        -- on their sides, round faces towards the player; each upper bale sits
+        -- in the hollow between the two below it, touching both. As few
+        -- pyramids as fit, then as narrow as they can be.
+        s.d, s.length = bale.diameter, bale.width
+        s.layers = math.max(1, math.min(bale.maxStackHeight or B.ROUND_LAYERS, B.ROUND_LAYERS))
+        local pyramids = 1
+        while pyramidHolds(B.ROUND_ACROSS, s.layers) * pyramids < count do
+            pyramids = pyramids + 1
         end
-        bases[p] = {ahead = ahead, ground = ground}
+        local across = 1
+        while pyramidHolds(across, s.layers) * pyramids < count do
+            across = across + 1
+        end
+        s.across, s.units = across, pyramids
+        s.step = s.d + B.ROUND_GAP
+        s.rise = math.sqrt(math.max(s.d * s.d - (s.step * 0.5) ^ 2, 0)) -- centre to centre, one layer up
+        s.reach = s.d * 0.6
+    else
+        -- flat, long side (local z) away from the player, in columns up to
+        -- the bale's stack height, a roughly square footprint
+        s.w, s.h, s.l = bale.width, bale.height, bale.length
+        s.layers = math.max(1, bale.maxStackHeight or 3)
+        local layers = math.min(s.layers, count)
+        local perLayer = math.ceil(count / layers)
+        local cols = math.max(1, math.ceil(math.sqrt(perLayer * s.l / s.w)))
+        cols = math.min(cols, perLayer)
+        s.across, s.units = cols, math.ceil(perLayer / cols)
+        s.reach = math.min(s.w, s.h, s.l) * 0.6
     end
+    return s
+end
 
-    local spots = {}
-    for layer = 0, layers - 1 do
-        local inRow = across - layer
-        for p = 0, pyramids - 1 do
-            for j = 0, inRow - 1 do
-                if #spots < count then
-                    local sideways = (j - (inRow - 1) * 0.5) * step
-                    local base = bases[p]
-                    table.insert(spots, {
-                        x = px + fx * base.ahead + rx * sideways,
-                        y = base.ground + B.LIFT * (layer + 1) + d * 0.5 + layer * rise,
-                        z = pz + fz * base.ahead + rz * sideways,
-                        rx = 0, ry = yaw, rz = 0,
-                        layer = layer
-                    })
+-- places across in one layer of a unit
+local function placesIn(s, layer)
+    if s.isRound then
+        return s.across - layer
+    end
+    return s.across
+end
+
+local function placeKey(unit, layer, j)
+    return unit .. ":" .. layer .. ":" .. j
+end
+
+-- where the bale in place (unit, layer, j) goes, as a spot for makeBale
+local function placeSpot(s, unit, layer, j)
+    local x, y, z
+    if s.isRound then
+        local base = s.ground[unit]
+        if base == nil then
+            -- every pyramid sits on one level: the highest ground under its bottom row
+            local ahead = B.DISTANCE + s.length * 0.5 + unit * (s.length + B.GAP)
+            local ground = -math.huge
+            for k = 0, s.across - 1 do
+                local sideways = (k - (s.across - 1) * 0.5) * s.step
+                ground = math.max(ground, groundUnder(s.px + s.fx * ahead + s.rx * sideways, s.pz + s.fz * ahead + s.rz * sideways,
+                    s.d * 0.5, s.length * 0.5, s.rx, s.rz, s.fx, s.fz))
+            end
+            base = {ahead = ahead, ground = ground}
+            s.ground[unit] = base
+        end
+        local sideways = (j - (placesIn(s, layer) - 1) * 0.5) * s.step
+        x = s.px + s.fx * base.ahead + s.rx * sideways
+        z = s.pz + s.fz * base.ahead + s.rz * sideways
+        y = base.ground + B.LIFT * (layer + 1) + s.d * 0.5 + layer * s.rise
+    else
+        -- one ground height per column, under every layer of it
+        local key = unit .. ":" .. j
+        local column = s.ground[key]
+        if column == nil then
+            local sideways = (j - (s.across - 1) * 0.5) * (s.w + B.GAP)
+            local ahead = B.DISTANCE + s.l * 0.5 + unit * (s.l + B.GAP)
+            local cx = s.px + s.fx * ahead + s.rx * sideways
+            local cz = s.pz + s.fz * ahead + s.rz * sideways
+            column = {x = cx, z = cz, ground = groundUnder(cx, cz, s.w * 0.5, s.l * 0.5, s.rx, s.rz, s.fx, s.fz)}
+            s.ground[key] = column
+        end
+        x, z = column.x, column.z
+        y = column.ground + B.LIFT + layer * (s.h + B.GAP) + s.h * 0.5
+    end
+    return {x = x, y = y, z = z, rx = 0, ry = s.yaw, rz = 0, layer = layer,
+        key = placeKey(unit, layer, j), unit = unit, j = j}
+end
+
+-- the places a bale in (unit, layer, j) rests on
+local function supportsOf(s, unit, layer, j)
+    if layer == 0 then
+        return {}
+    end
+    if s.isRound then
+        return {placeKey(unit, layer - 1, j), placeKey(unit, layer - 1, j + 1)}
+    end
+    return {placeKey(unit, layer - 1, j)}
+end
+
+local function balePosition(bale)
+    if bale == nil or bale.isDeleted or bale.nodeId == nil or bale.nodeId == 0 then
+        return nil
+    end
+    return getWorldTranslation(bale.nodeId)
+end
+
+-- is a bale of this stack lying in this place (it may have been moved off it)
+local function placeTaken(s, spot)
+    for _, bale in pairs(s.slots) do
+        local x, y, z = balePosition(bale)
+        if x ~= nil and (x - spot.x) ^ 2 + (y - spot.y) ^ 2 + (z - spot.z) ^ 2 < s.reach * s.reach then
+            return true
+        end
+    end
+    return false
+end
+
+-- how many of the stack's bales are still in their places, and how near the
+-- nearest of them is to (px, pz)
+local function stackState(s, px, pz)
+    local count, nearest = 0, math.huge
+    for key, bale in pairs(s.slots) do
+        local x, y, z = balePosition(bale)
+        if x ~= nil then
+            local unit, layer, j = string.match(key, "^(%d+):(%d+):(%d+)$")
+            local spot = placeSpot(s, tonumber(unit), tonumber(layer), tonumber(j))
+            if (x - spot.x) ^ 2 + (y - spot.y) ^ 2 + (z - spot.z) ^ 2 < s.reach * s.reach then
+                count = count + 1
+                if px ~= nil then
+                    nearest = math.min(nearest, math.sqrt((x - px) ^ 2 + (z - pz) ^ 2))
                 end
             end
         end
     end
-    local high = 0
-    for _, spot in ipairs(spots) do
-        high = math.max(high, spot.layer + 1)
-    end
-    return spots, string.format("%d pyramid(s), %d in the bottom row, %d high", pyramids, across, high)
+    return count, nearest
 end
 
--- positions for `count` bales in front of the player, bottom layer first
-function B.layout(bale, count, px, pz, fx, fz)
-    if bale.isRoundbale then
-        return roundLayout(bale, count, px, pz, fx, fz)
+-- spots for a new stack of `count`: layer by layer over all its units
+local function firstSpots(s, count)
+    local spots = {}
+    for layer = 0, s.layers - 1 do
+        for unit = 0, s.units - 1 do
+            for j = 0, placesIn(s, layer) - 1 do
+                if #spots < count then
+                    table.insert(spots, placeSpot(s, unit, layer, j))
+                end
+            end
+        end
     end
-    return squareLayout(bale, count, px, pz, fx, fz)
+    return spots
 end
+
+-- spots for `count` more bales on a stack: free places of the units there,
+-- bottom first, then new units behind
+local function moreSpots(s, count)
+    local spots = {}
+    local planned = {}
+    local function filled(key, spot)
+        if planned[key] then
+            return true
+        end
+        local bale = s.slots[key]
+        if bale ~= nil then
+            local x, y, z = balePosition(bale)
+            if x ~= nil and (x - spot.x) ^ 2 + (y - spot.y) ^ 2 + (z - spot.z) ^ 2 < s.reach * s.reach then
+                return true
+            end
+        end
+        return false
+    end
+    local unit = 0
+    while #spots < count and unit < s.units + count do
+        for layer = 0, s.layers - 1 do
+            for j = 0, placesIn(s, layer) - 1 do
+                if #spots < count then
+                    local spot = placeSpot(s, unit, layer, j)
+                    if not filled(spot.key, spot) and not placeTaken(s, spot) then
+                        local resting = true
+                        for _, below in ipairs(supportsOf(s, unit, layer, j)) do
+                            local bu, bl, bj = string.match(below, "^(%d+):(%d+):(%d+)$")
+                            if not filled(below, placeSpot(s, tonumber(bu), tonumber(bl), tonumber(bj))) then
+                                resting = false
+                            end
+                        end
+                        if resting then
+                            planned[spot.key] = true
+                            table.insert(spots, spot)
+                        end
+                    end
+                end
+            end
+        end
+        unit = unit + 1
+    end
+    return spots
+end
+
+local function shapeText(s, spots)
+    local units, high = 0, 0
+    for _, spot in ipairs(spots) do
+        units = math.max(units, spot.unit + 1)
+        high = math.max(high, spot.layer + 1)
+    end
+    if s.isRound then
+        return string.format("%d pyramid(s), %d in the bottom row, %d high", units, s.across, high)
+    end
+    return string.format("%d layer(s) of %d across x %d deep", high, s.across, units)
+end
+
+-- positions for `count` bales in a new stack in front of the player, bottom layer first
+function B.layout(bale, count, px, pz, fx, fz)
+    local s = newStack(bale, count, px, pz, fx, fz)
+    local spots = firstSpots(s, count)
+    return spots, shapeText(s, spots)
+end
+
+-- the nearest stack of these bales brought in this session that you are near
+-- (within ADD_REACH m of one of its bales), and how many bales it has
+function B.findStack(bale, material, px, pz)
+    local best, bestCount, bestDistance = nil, 0, B.ADD_REACH
+    for i = #B.stacks, 1, -1 do
+        local s = B.stacks[i]
+        local count, nearest = stackState(s, px, pz)
+        if count == 0 then
+            table.remove(B.stacks, i) -- taken away or moved: nothing to add to
+        elseif s.xmlFilename == bale.xmlFilename and s.materialKey == material.key and nearest <= bestDistance then
+            best, bestCount, bestDistance = s, count, nearest
+        end
+    end
+    return best, bestCount, bestDistance
+end
+
+---------------------------------------------------------------------------
+-- making bales, and taking them away again
+---------------------------------------------------------------------------
 
 local function makeBale(xmlFilename, fillTypeIndex, wrap, spot, farmId)
     local bale = Bale.new(g_currentMission:getIsServer(), g_currentMission:getIsClient())
@@ -253,37 +398,103 @@ local function makeBale(xmlFilename, fillTypeIndex, wrap, spot, farmId)
         end
         bale:setOwnerFarmId(farmId, true)
         bale:register()
-        return true
+        return bale
+    end
+    return nil
+end
+
+local function sizeOf(s)
+    return s.isRound and math.max(s.d, s.length) or math.max(s.w, s.l)
+end
+
+-- would these spots land on the bales of another stack brought in this session
+local function landsOnOthers(stack, spots)
+    for _, other in ipairs(B.stacks) do
+        if other ~= stack then
+            local reach = 0.45 * (sizeOf(stack) + sizeOf(other))
+            for _, bale in pairs(other.slots) do
+                local x, _, z = balePosition(bale)
+                if x ~= nil then
+                    for _, spot in ipairs(spots) do
+                        if (spot.x - x) ^ 2 + (spot.z - z) ^ 2 < reach * reach then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
     end
     return false
 end
 
--- material from B.MATERIALS, bale from B.balesFor
-function B.start(material, bale, count)
+local function balesText(count, bale, material)
+    return string.format("%d %s %s bale%s", count, bale.isRoundbale and "round" or "square",
+        material.name, count == 1 and "" or "s")
+end
+
+-- material from B.MATERIALS, bale from B.balesFor; stack from B.findStack to
+-- add to it, nil for a new stack in front of the player
+function B.start(material, bale, count, stack)
     if B.job ~= nil then
         return false, "still bringing in bales, wait a moment"
     end
     if g_localPlayer == nil or g_terrainNode == nil then
         return false, "no player yet"
     end
-    -- in a vehicle the player's position is the vehicle's middle, so the stack
-    -- would land in its bonnet
-    if g_localPlayer.getIsInVehicle ~= nil and g_localPlayer:getIsInVehicle() then
-        return false, "get out of the vehicle first: the stack goes down just in front of you"
-    end
     local fillTypeIndex = g_fillTypeManager:getFillTypeIndexByName(material.fillType)
     if fillTypeIndex == nil then
         return false, "this game has no " .. material.fillType .. " fill type"
     end
     local px, _, pz = g_localPlayer:getPosition()
-    local fx, fz = g_localPlayer:getCurrentFacingDirection()
-    local length = math.sqrt((fx or 0) ^ 2 + (fz or 0) ^ 2)
-    if px == nil or length < 0.001 then
-        return false, "could not tell where you are facing"
+    if px == nil then
+        return false, "could not tell where you are"
     end
-    fx, fz = fx / length, fz / length
 
-    local spots, shape = B.layout(bale, count, px, pz, fx, fz)
+    local spots
+    if stack == nil then
+        -- in a vehicle the player's position is the vehicle's middle, so the
+        -- stack would land in its bonnet
+        if g_localPlayer.getIsInVehicle ~= nil and g_localPlayer:getIsInVehicle() then
+            return false, "get out of the vehicle first: the stack goes down just in front of you"
+        end
+        local fx, fz = g_localPlayer:getCurrentFacingDirection()
+        local length = math.sqrt((fx or 0) ^ 2 + (fz or 0) ^ 2)
+        if length < 0.001 then
+            return false, "could not tell where you are facing"
+        end
+        stack = newStack(bale, count, px, pz, fx / length, fz / length)
+        stack.materialKey = material.key
+        spots = firstSpots(stack, count)
+    else
+        spots = moreSpots(stack, count)
+    end
+    if #spots == 0 then
+        return false, "no room for more bales on that stack"
+    end
+    -- not on top of the player (bales added go behind a stack, where you may stand)
+    local clear = 0.8 + 0.5 * (stack.isRound and math.max(stack.d, stack.length) or math.max(stack.w, stack.l))
+    for _, spot in ipairs(spots) do
+        if (spot.x - px) ^ 2 + (spot.z - pz) ^ 2 < clear * clear then
+            return false, "stand clear of where the bales go first"
+        end
+    end
+    if landsOnOthers(stack, spots) then
+        if stack.made > 0 then
+            return false, "no room behind that stack: another stack of yours is in the way"
+        end
+        return false, "that would land on another stack of yours: face some clear ground"
+    end
+
+    local adding = stack.made > 0
+    if not adding then
+        table.insert(B.stacks, stack)
+    end
+    local batch = {stack = stack, bales = {}, text = balesText(#spots, bale, material),
+        time = g_currentMission.time or 0, adding = adding}
+    table.insert(B.history, batch)
+    while #B.history > B.HISTORY do
+        table.remove(B.history, 1)
+    end
     local farmId = g_currentMission:getFarmId()
     if farmId == nil or farmId == FarmManager.SPECTATOR_FARM_ID then
         farmId = 1
@@ -293,16 +504,21 @@ function B.start(material, bale, count)
         fillTypeIndex = fillTypeIndex,
         wrap = material.wrap,
         farmId = farmId,
+        stack = stack,
+        batch = batch,
         spots = spots,
         index = 1,
         made = 0,
-        layer = 0,
+        lastLayer = spots[1].layer,
         pause = 0,
-        text = string.format("%d %s %s bale%s", count, bale.isRoundbale and "round" or "square",
-            material.name, count == 1 and "" or "s")
+        text = batch.text
     }
-    log("%s (%s): %s, %s", B.job.text, sizeLabel(bale), shape, bale.xmlFilename)
-    return true, "Bringing in " .. B.job.text .. "..."
+    log("%s (%s): %s, %s%s", batch.text, sizeLabel(bale), shapeText(stack, spots), bale.xmlFilename,
+        adding and ", added to a stack" or "")
+    if adding then
+        return true, "Adding " .. batch.text .. " to your stack..."
+    end
+    return true, "Bringing in " .. batch.text .. "..."
 end
 
 function B.update(dt)
@@ -316,23 +532,30 @@ function B.update(dt)
     end
     for _ = 1, B.PER_FRAME do
         local spot = job.spots[job.index]
-        if spot ~= nil and (spot.layer or 0) > job.layer then
-            -- let the layer below settle first
-            job.layer = spot.layer
-            job.pause = B.LAYER_PAUSE
-            return
-        end
         if spot == nil then
             B.job = nil
+            local text = job.batch.adding and (job.text .. " added to your stack")
+                or (job.text .. " stacked in front of you")
             if job.made == #job.spots then
-                notify(job.text .. " stacked in front of you")
+                notify(text .. ". Take them away again from the bale menu if you need to.")
             else
                 notify(string.format("%s: only %d of %d made, see the log", job.text, job.made, #job.spots), true)
             end
             return
         end
-        if makeBale(job.xmlFilename, job.fillTypeIndex, job.wrap, spot, job.farmId) then
+        if spot.layer > job.lastLayer then
+            -- let the layer below settle first
+            job.lastLayer = spot.layer
+            job.pause = B.LAYER_PAUSE
+            return
+        end
+        job.lastLayer = spot.layer
+        local bale = makeBale(job.xmlFilename, job.fillTypeIndex, job.wrap, spot, job.farmId)
+        if bale ~= nil then
             job.made = job.made + 1
+            job.stack.made = job.stack.made + 1
+            job.stack.slots[spot.key] = bale
+            table.insert(job.batch.bales, bale)
         else
             log("could not load %s", job.xmlFilename)
         end
@@ -340,9 +563,98 @@ function B.update(dt)
     end
 end
 
+local function agoText(batch)
+    local minutes = math.floor(((g_currentMission.time or 0) - batch.time) / 60000)
+    if minutes < 1 then
+        return "just now"
+    elseif minutes == 1 then
+        return "1 min ago"
+    end
+    return string.format("%d min ago", minutes)
+end
+
+-- what undo would take away, for the menu; nil when there is nothing
+function B.undoLabel()
+    local batch = B.history[#B.history]
+    if batch == nil then
+        return nil
+    end
+    return string.format("Take away the last bales brought in (%s, %s)", batch.text, agoText(batch))
+end
+
+-- takes away the last bales brought in (wherever they are now), and stops
+-- them coming if they still are
+function B.undo()
+    local batch = table.remove(B.history)
+    if batch == nil then
+        return false, "no bales brought in to take away (only bales from this session can be)"
+    end
+    local stopped = B.job ~= nil and B.job.batch == batch
+    if stopped then
+        B.job = nil
+    end
+    local removed = 0
+    for _, bale in ipairs(batch.bales) do
+        if not bale.isDeleted then
+            bale:delete()
+            removed = removed + 1
+        end
+    end
+    local s = batch.stack
+    for key, bale in pairs(s.slots) do
+        if bale.isDeleted then
+            s.slots[key] = nil
+        end
+    end
+    if next(s.slots) == nil then
+        for i = #B.stacks, 1, -1 do
+            if B.stacks[i] == s then
+                table.remove(B.stacks, i)
+            end
+        end
+    end
+    local text
+    if removed == #batch.bales then
+        text = string.format("took away the last bales brought in: %s", batch.text)
+    else
+        text = string.format("took away %d of the last %s (the rest were gone already)", removed, batch.text)
+    end
+    if stopped then
+        text = text .. ", and stopped bringing in the rest"
+    end
+    log("%s", text)
+    return true, text
+end
+
+function B.reset()
+    B.job = nil
+    B.stacks = {}
+    B.history = {}
+end
+
 ---------------------------------------------------------------------------
 -- menu and console
 ---------------------------------------------------------------------------
+
+-- after the count: add to a stack of these you are near, or make a new one
+local function bringIn(material, bale, count)
+    local px, _, pz = g_localPlayer:getPosition()
+    local stack, have, distance = nil, 0, 0
+    if px ~= nil then
+        stack, have, distance = B.findStack(bale, material, px, pz)
+    end
+    if stack == nil then
+        local ok, result = B.start(material, bale, count, nil)
+        notify(result, not ok)
+        return
+    end
+    FarmDevHelper.choose("Your stack",
+        string.format("You have a stack of %d of these bales %.0f m away.", have, distance),
+        {"Add them to that stack", "Start a new stack in front of me (face clear ground)"}, function(choice)
+            local ok, result = B.start(material, bale, count, choice == 1 and stack or nil)
+            notify(result, not ok)
+        end, 1)
+end
 
 function B.openMenu()
     if B.job ~= nil then
@@ -353,7 +665,20 @@ function B.openMenu()
     for i, material in ipairs(B.MATERIALS) do
         labels[i] = material.label
     end
+    local undo = B.undoLabel()
+    if undo ~= nil then
+        table.insert(labels, undo)
+    end
+    local default = B.last.material
+    if default > #B.MATERIALS then
+        default = 1
+    end
     FarmDevHelper.choose("Bales", "What is in the bales?", labels, function(materialIndex)
+        if materialIndex > #B.MATERIALS then
+            local ok, result = B.undo()
+            notify(result, not ok)
+            return
+        end
         B.last.material = materialIndex
         local material = B.MATERIALS[materialIndex]
         local bales = B.balesFor(g_fillTypeManager:getFillTypeIndexByName(material.fillType))
@@ -380,30 +705,39 @@ function B.openMenu()
                     lastCount = i
                 end
             end
-            FarmDevHelper.choose("How many", "The stack goes down just in front of you, so face some clear ground.",
+            FarmDevHelper.choose("How many", "A new stack goes down just in front of you, so face some clear ground.",
                 countLabels, function(countIndex)
                     B.last.count = B.COUNTS[countIndex]
-                    local ok, result = B.start(material, bale, B.COUNTS[countIndex])
-                    notify(result, not ok)
+                    bringIn(material, bale, B.COUNTS[countIndex])
                 end, lastCount)
         end, lastSize)
-    end, B.last.material)
+    end, default)
 end
 
--- fdhBales <silage|grass|hay|straw> [round|square] [count] [size number]
+-- fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
+-- fdhBales undo
 function B.consoleCommand(...)
     local words = {}
+    local fresh = false
     for i = 1, select("#", ...) do
         local word = select(i, ...)
         if word ~= nil and tostring(word) ~= "" then
             for part in string.gmatch(string.lower(tostring(word)), "%S+") do
-                table.insert(words, part)
+                if part == "new" then
+                    fresh = true
+                else
+                    table.insert(words, part)
+                end
             end
         end
     end
-    local usage = "usage: fdhBales <silage|grass|hay|straw> [round|square] [count] [size number]"
+    local usage = "usage: fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new], or fdhBales undo"
     if g_currentMission == nil or not g_currentMission:getIsServer() then
         return "fdhBales only works in a single-player game or on the host"
+    end
+    if words[1] == "undo" or words[1] == "remove" then
+        local _, result = B.undo()
+        return result
     end
     local material = nil
     for _, m in ipairs(B.MATERIALS) do
@@ -432,6 +766,16 @@ function B.consoleCommand(...)
         sizes[i] = string.format("%d = %s", i, sizeLabel(bale))
     end
     local bale = matching[math.max(1, math.min(math.floor(pick), #matching))]
-    local _, result = B.start(material, bale, count)
+    local stack = nil
+    if not fresh and g_localPlayer ~= nil then
+        local px, _, pz = g_localPlayer:getPosition()
+        if px ~= nil then
+            stack = B.findStack(bale, material, px, pz)
+        end
+    end
+    local _, result = B.start(material, bale, count, stack)
+    if stack ~= nil then
+        result = result .. " (add 'new' for a new stack instead)"
+    end
     return result .. " Sizes: " .. table.concat(sizes, "; ")
 end

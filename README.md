@@ -63,6 +63,15 @@ including bales added by other mods.
 - Round bales lie on their sides, round faces towards you, in a 2-high pyramid. Bigger stacks get more
   pyramids, one behind the other.
 
+**Adding to a stack:** if you're near a stack of the same bales that you brought in earlier in the session,
+the menu asks whether to add the new bales to it or start a new stack. Added bales fill the stack's free places
+first, including a place a bale was moved off, then go into more pyramids or rows behind it, the same shape.
+A stack won't be put down on top of another one you brought in.
+
+**Taking bales away:** if you got it wrong, the bale menu has **Take away the last bales brought in**. It
+removes the last lot you brought in, wherever those bales are now, and you can use it again to go further
+back (up to 20 lots). This only works for bales brought in since you loaded the save.
+
 ### Silage pit (nearest)
 
 Works on the bunker silo nearest the camera. It can fill the pit with covered, fermented silage, fill it to
@@ -84,7 +93,8 @@ Open the console with `~`.
 | `fdhMenu` | opens the menu |
 | `fdhField` | shows what you can do on the field you're standing in |
 | `fdhField grass 30 headland` | cuts the field and drops grass in rows every 30 ft, with a headland row. Use `grass`, `hay`, `straw` or `cut`, then `spread`, `10` or `30`, and optionally `headland` |
-| `fdhBales silage round 12` | brings in 12 round silage bales. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, the count, and optionally a size number (the command lists the sizes) |
+| `fdhBales silage round 12` | brings in 12 round silage bales. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, the count, and optionally a size number (the command lists the sizes). Near a stack of the same bales it adds to it; add `new` for a new stack instead |
+| `fdhBales undo` | takes away the last bales brought in |
 | `bunkerFill` | fills the nearest pit to just under its walls |
 | `bunkerFill 2.6` | fills the nearest pit to 2.6 m, or empties and refills a pit this mod filled |
 | `bunkerFill gap 0.3` | keeps the heap 0.3 m off each wall (default 0.4), then refills |
