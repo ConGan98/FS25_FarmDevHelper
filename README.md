@@ -6,10 +6,11 @@
 
 A single-player helper mod for Farming Simulator 25 for setting up a farm quickly, for testing or for building
 a save. You can cut a field and leave its grass, hay or straw lying in windrows, bale a field with the bales
-left where a baler drops them, bring in a stack of full bales, or fill a silage pit, all from one menu.
+left where a baler drops them, bring in a stack of full bales, fill a silage pit (covered, or open and ready
+to roll), or fill a slurry tank or manure heap, all from one menu.
 
-> **This is a development tool.** It changes your field, puts bales down and fills pits the moment you pick an
-> option. Bales can be taken away again, but a cut field can't be put back. Back up your savegame before you
+> **This is a development tool.** It changes your field, puts bales down and fills pits and tanks the moment
+> you pick an option. Bales can be taken away again, but a cut field can't be put back. Back up your savegame before you
 > use it.
 
 ## Installation
@@ -24,7 +25,7 @@ It works in single-player, or for the host of a game. Multiplayer is not support
 ## The menu
 
 Press **Alt+Y** while you're on foot. You can change the key under **Controls**, where it's called *Farm Dev
-Helper menu*. The menu has four pages.
+Helper menu*. The menu has five pages.
 
 ### Cut this field and drop windrows
 
@@ -105,15 +106,48 @@ back (up to 20 lots). This only works for bales brought in since you loaded the 
 
 ### Silage pit (nearest)
 
-Works on the bunker silo nearest the camera. It can fill the pit with covered, fermented silage, fill it to
-2.0, 2.3, 2.6 or 3.0 m, empty it, or show the walls it measured and the heap it plans for 30 seconds.
+Works on the bunker silo nearest the camera. It can fill the pit to just under its walls or to 2.0, 2.3, 2.6
+or 3.0 m, empty it, or show the walls it measured and the heap it plans for 30 seconds.
+
+After the height, pick how to leave it:
+
+- **Covered:** fermented silage under the tarp, ready to open and feed.
+- **Open, not rolled:** chaff tipped in and left open, as if the trailers had just been. Roll it until the
+  game shows it at 100 %, then cover it, the same as a pit you filled yourself.
+- **Open, half rolled:** the same, with half the rolling done already.
 
 The fill stays inside the walls, has a smooth rolled face where the side walls end, and is rounded off towards
-each wall.
+each wall. Filling an open pit again tops it up to the new height.
 
 Some pits, like the Highlands clamp, have thin walls that a heap shows through. The mod keeps a pit it has
 filled clear of those walls, and re-marks them each time the game rebuilds them, so **keep the mod enabled
 while you use that pit.** The pits it looks after are kept in `modSettings/FS25_FarmDevHelper.xml`.
+
+### Manure pit (nearest)
+
+Works on the slurry or manure store of your farm nearest you, within 100 m: a slurry tank or lagoon, a barn's
+own slurry pit, or a manure heap. Pick what to fill it with, if it takes more than one kind (slurry, manure or
+digestate), then how full: **full**, **three quarters**, **half**, **a quarter**, or **empty it**. Each choice
+shows the litres.
+
+- "Full" is all it can hold of that kind. Where a store shares its room between kinds, what's already in it
+  counts.
+- A slurry tank takes slurry or digestate, one at a time. If it has digestate in it, empty that first before
+  filling it with slurry (or the other way round).
+- A tank's level goes up at once.
+- A barn sends its slurry to the tanks next to it as well, so fill the barn's own pit and its tanks one by one.
+
+**A walled manure heap** (the game's manure pit) is filled like the silage pit instead. Its storage holds
+4,000,000 litres, far more than fits between its walls, and the game's own tipping piles it up against the walls
+and through them. So here:
+
+- **Full** fills it flat to just under the walls, with a slope down at the open end. Three quarters, half and a
+  quarter are that share of the height. Each choice shows the height.
+- The manure is kept just off the walls so it doesn't show through them, and the mod keeps those walls marked
+  the same way as a silage pit's, so **keep the mod enabled while you use that heap**.
+- Filling it empties it first. Emptying it also clears manure lying just past its walls and in front of the
+  open end, and anything the game still had queued to tip there. Use it to tidy up a heap that was overfilled.
+- A manure heap with no walls is filled the game's way.
 
 ## Console commands
 
@@ -130,6 +164,7 @@ Open the console with `~`.
 | `fdhBales undo` | takes away the last bales brought in |
 | `bunkerFill` | fills the nearest pit to just under its walls |
 | `bunkerFill 2.6` | fills the nearest pit to 2.6 m, or empties and refills a pit this mod filled |
+| `bunkerFill open` | fills the nearest pit but leaves it open and not rolled, to roll and cover yourself. `bunkerFill open half` leaves it half rolled, and `bunkerFill 2.6 open` works with a height |
 | `bunkerFill gap 0.3` | keeps the heap 0.3 m off each wall (default 0.4), then refills |
 | `bunkerFill edge 0.6` | rounds the heap top down 0.6 m towards each wall (default 1.0), then refills |
 | `bunkerFill walls` | only measures the pit and prints what it found |
@@ -138,6 +173,11 @@ Open the console with `~`.
 | `bunkerFill forget` | stops looking after the nearest pit's walls |
 | `bunkerFill clear` | empties the nearest pit, and any chaff spilled around it |
 | `bunkerFill list` | lists every pit with its distance, state and fill level |
+| `fdhManure` | shows your nearest slurry or manure store and what's in it |
+| `fdhManure slurry full` | fills it. Use `slurry`, `manure` or `digestate` (the first one it takes if you leave it out), then `full`, `75`, `50`, `25`, `empty`, or litres (more than 100) |
+| `fdhManure 1.8m` | on a walled manure heap: fills it to 1.8 m |
+| `fdhManure walls` / `fdhManure show` | on a walled manure heap: prints what it measured / draws the walls and the planned heap for 30 s |
+| `fdhManure list` | lists every slurry and manure store on the map with what's in it |
 
 ## Credits
 

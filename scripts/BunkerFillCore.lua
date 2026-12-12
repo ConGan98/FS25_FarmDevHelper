@@ -3,6 +3,9 @@
 --
 --   bunkerFill            fill the nearest pit (covered, fermented silage)
 --   bunkerFill 2.2        fill the nearest pit to 2.2 m above the floor
+--   bunkerFill open       fill it but leave it open, not rolled: roll it and
+--                         cover it yourself ('open half': half rolled already).
+--                         Works with a height too: bunkerFill 2.6 open
 --   bunkerFill walls      only measure the pit and print what it found
 --   bunkerFill show       draw the measured walls and planned heap for 30 s
 --   bunkerFill 2.6        (on a pit this mod filled) empty it and refill to 2.6 m
@@ -29,6 +32,9 @@
 --     height: flat under the walls, with a smooth rolled face down to the floor
 --     where the side walls end;
 --   * chaff that still ends up outside the walls is removed before covering.
+--
+-- A walled manure heap (the game's manure pit) is filled the same way, with
+-- manure, from ManureFillCore.lua: C.heapEntry, C.fillHeap, C.clearHeap.
 
 BunkerFillCore = {}
 local C = BunkerFillCore
@@ -50,6 +56,8 @@ C.MAX_PASSES = 80
 C.CALLS_PER_FRAME = 300
 C.SETTLE_TIME = 2000      -- ms before checking for spill and covering
 C.BAND = 4                -- m outside the pit checked for spilled chaff
+C.NEAR_BAND = 1.0         -- m past a manure heap's wall face swept when emptying it
+C.HEAP_SETTLE = 1000      -- ms before an emptied manure heap counts again
 -- Wall strips marked in the map's tip-collision layer as wall (value 2, what
 -- the game writes for the clamp walls; heaps stand against it. Value 1 makes
 -- heaps slope away from it at their slide angle, which gave a narrow ridge).
@@ -81,7 +89,7 @@ local STATE_NAMES = {
     [BunkerSilo.STATE_FILL] = "filling",
     [BunkerSilo.STATE_CLOSED] = "covered, fermenting",
     [BunkerSilo.STATE_FERMENTED] = "covered, fermented",
-    [BunkerSilo.STATE_DRAIN] = "open"
+    [BunkerSilo.STATE_DRAIN] = "opened for feeding"
 }
 
 local function log(fmt, ...)
@@ -137,10 +145,14 @@ end
 function C.describe(entry)
     local silo = entry.silo
     local a = silo.bunkerSiloArea
+    local state = STATE_NAMES[silo.state] or tostring(silo.state)
+    if silo.state == BunkerSilo.STATE_FILL and (silo.fillLevel or 0) > 0 then
+        state = string.format("%s, %d%% rolled", state, silo.compactedPercent or 0)
+    end
     return string.format("%s (farm %d) %.0f m away: %.1f x %.1f m, %s, %d l",
         entry.name, entry.placeable:getOwnerFarmId() or 0, entry.distance,
         MathUtil.vector2Length(a.dwx, a.dwz), MathUtil.vector2Length(a.dhx, a.dhz),
-        STATE_NAMES[silo.state] or tostring(silo.state), silo.fillLevel or 0)
+        state, silo.fillLevel or 0)
 end
 
 ---------------------------------------------------------------------------
@@ -148,8 +160,13 @@ end
 -- from its start node; "front" is l = 0, "back" l = length, "left" w = 0
 ---------------------------------------------------------------------------
 
-local function getGeometry(silo)
-    local a = silo.bunkerSiloArea
+-- the parallelogram a pit entry covers: a bunker silo's area, or the tip
+-- area of a manure heap (C.heapEntry)
+local function areaOf(entry)
+    return entry.area or entry.silo.bunkerSiloArea
+end
+
+local function getGeometry(a)
     local g = {
         sx = a.sx, sy = a.sy, sz = a.sz,
         dwx = a.dwx, dwy = a.dwy, dwz = a.dwz,
@@ -632,7 +649,11 @@ function C.watch()
     -- the pit's collision wasn't ready yet)
     if next(C.pending) ~= nil and C.pendingTries < 5 then
         C.pendingTries = C.pendingTries + 1
-        for _, entry in ipairs(C.getSilos()) do
+        local entries = C.getSilos()
+        for _, entry in ipairs(C.getHeaps()) do
+            table.insert(entries, entry)
+        end
+        for _, entry in ipairs(entries) do
             local key = pitKey(entry)
             if C.pending[key] then
                 local plan = C.makePlan(entry, nil, true)
@@ -665,10 +686,10 @@ end
 -- plan: walls, target heights and the tipping segments
 ---------------------------------------------------------------------------
 
-local function getSlopeTan(silo, quiet)
+local function getSlopeTan(fillTypes, quiet)
     local angle = nil
     local parts = {}
-    for _, fillType in ipairs({silo.inputFillType, silo.fermentingFillType, silo.outputFillType}) do
+    for _, fillType in ipairs(fillTypes) do
         local heightType = g_densityMapHeightManager:getDensityMapHeightTypeByFillTypeIndex(fillType)
         if heightType ~= nil and heightType.maxSurfaceAngle ~= nil then
             angle = angle == nil and heightType.maxSurfaceAngle or math.min(angle, heightType.maxSurfaceAngle)
@@ -723,7 +744,7 @@ end
 function C.makePlan(entry, forcedHeight, quiet)
     local log = quiet and function() end or log
     local silo = entry.silo
-    local g = getGeometry(silo)
+    local g = getGeometry(areaOf(entry))
     local plan = {entry = entry, g = g, walls = {}}
 
     -- heap cells next to a wall are kept free (see WALL_GAP)
@@ -817,7 +838,13 @@ function C.makePlan(entry, forcedHeight, quiet)
         end
     end
     plan.height = math.clamp(height, C.MIN_HEIGHT, C.MAX_HEIGHT)
-    plan.k, plan.kEdge = getSlopeTan(silo, quiet)
+    local fillTypes = entry.fillType ~= nil and {entry.fillType}
+        or {silo.inputFillType, silo.fermentingFillType, silo.outputFillType}
+    plan.k, plan.kEdge = getSlopeTan(fillTypes, quiet)
+    -- litres in a cubic metre of heap (a fluffy windrow holds fewer)
+    local heightType = g_densityMapHeightManager:getDensityMapHeightTypeByFillTypeIndex(fillTypes[1])
+    local scale = heightType ~= nil and heightType.fillToGroundScale or 1
+    plan.litresPerCubic = 1000 / ((scale ~= nil and scale > 0) and scale or 1)
     plan.edgeDrop = C.getSetting("edgeDrop")
 
     -- height limit at a point: flat at the target, rolled face at open
@@ -840,8 +867,10 @@ function C.makePlan(entry, forcedHeight, quiet)
         return h
     end
 
-    -- rows across the pit, split into short segments, equal heights merged
+    -- rows across the pit, split into short segments, equal heights merged;
+    -- plan.volume: about how many litres that is (rows are GRID apart)
     plan.segments = {}
+    plan.volume = 0
     local wA, wB = plan.wMin + C.INNER_RADIUS, plan.wMax - C.INNER_RADIUS
     local numPieces = math.max(1, math.ceil((wB - wA) / C.GRID))
     local pieceLength = (wB - wA) / numPieces
@@ -854,8 +883,10 @@ function C.makePlan(entry, forcedHeight, quiet)
                 local x2, z2 = xzAt(g, wEnd, l)
                 table.insert(plan.segments, {
                     x1, floorAt(g, runStart, l) + runHeight, z1,
-                    x2, floorAt(g, wEnd, l) + runHeight, z2
+                    x2, floorAt(g, wEnd, l) + runHeight, z2,
+                    h = runHeight
                 })
+                plan.volume = plan.volume + runHeight * (wEnd - runStart) * C.GRID * plan.litresPerCubic
             end
         end
         for i = 0, numPieces - 1 do
@@ -917,11 +948,54 @@ function C.makePlan(entry, forcedHeight, quiet)
     plan.bands.back = boxCoords(g, fL - gapL, fR + gapR, fB + gapB, fB + gapB + C.BAND)
     -- behind a wall there may be another pit (a multi-bunker, clamps side by side)
     plan.bandHasWall = {left = walls.left ~= nil, right = walls.right ~= nil, front = walls.front ~= nil, back = walls.back ~= nil}
+    -- just past each wall: what straddles it (emptying a manure heap the game
+    -- overfilled), not as far as the heap of a pit built against it
+    local near = C.NEAR_BAND
+    plan.nearBands = {
+        left = boxCoords(g, fL - near, fL - gapL, fF - near, fB + near),
+        right = boxCoords(g, fR + gapR, fR + near, fF - near, fB + near),
+        front = boxCoords(g, fL - near, fR + near, fF - near, fF - gapF),
+        back = boxCoords(g, fL - near, fR + near, fB + gapB, fB + near)
+    }
 
     log("plan for %s: %.2f m high, %.1f x %.1f m of heap, %d segments, heap cells %.2f m, wall gap %.2f m, edge rounding %.2f m, strips %.2f m past the walls%s",
         entry.name, plan.height, plan.wMax - plan.wMin, plan.lMax - plan.lMin, #plan.segments, plan.cell, sIn, plan.edgeDrop, sOut,
         #plan.toeText > 0 and (", " .. table.concat(plan.toeText, ", ")) or "")
     return plan
+end
+
+-- Takes one fill type off the ground in a box (sx, sz, wx, wz, hx, hz).
+-- The game's DensityMapHeightUtil.removeFromGroundByArea clears the cells'
+-- fill type first and then their height, filtered on that same type, so the
+-- heights stay: the heap is still drawn, with no fill type, not solid, and
+-- counted as empty. This clears the height first. Heights left with no fill
+-- type at all (by that function) are cleared in the box too.
+-- Returns the cells cleared that had no fill type.
+function C.removeFromGround(fillType, box)
+    local heightType = g_densityMapHeightManager:getDensityMapHeightTypeByFillTypeIndex(fillType)
+    local id = DensityMapHeightUtil.terrainDetailHeightId
+    if heightType == nil or id == nil then
+        return 0
+    end
+    local heightModifier = DensityMapModifier.new(id, DensityMapHeightUtil.heightFirstChannel, DensityMapHeightUtil.heightNumChannels)
+    local typeModifier = DensityMapModifier.new(id, DensityMapHeightUtil.typeFirstChannel, DensityMapHeightUtil.typeNumChannels)
+    local ofType = DensityMapFilter.new(typeModifier)
+    ofType:setValueCompareParams(DensityValueCompareType.EQUAL, heightType.index)
+    local noType = DensityMapFilter.new(typeModifier)
+    noType:setValueCompareParams(DensityValueCompareType.EQUAL, 0)
+    local hasHeight = DensityMapFilter.new(heightModifier)
+    hasHeight:setValueCompareParams(DensityValueCompareType.GREATER, 0)
+    heightModifier:setParallelogramWorldCoords(box[1], box[2], box[3], box[4], box[5], box[6], DensityCoordType.POINT_POINT_POINT)
+    typeModifier:setParallelogramWorldCoords(box[1], box[2], box[3], box[4], box[5], box[6], DensityCoordType.POINT_POINT_POINT)
+    -- height first, while the type still marks the cells
+    heightModifier:executeSet(0, ofType)
+    typeModifier:executeSet(0, ofType)
+    local _, stale = heightModifier:executeGet(hasHeight, noType)
+    if stale ~= nil and stale > 0 then
+        heightModifier:executeSet(0, noType)
+        return stale
+    end
+    return 0
 end
 
 local function chaffInBox(fillType, box)
@@ -941,7 +1015,7 @@ function Job.new(plan, delay)
     local self = setmetatable({}, Job_mt)
     self.plan = plan
     self.silo = plan.entry.silo
-    self.fillType = self.silo.inputFillType
+    self.fillType = plan.entry.fillType or self.silo.inputFillType
     self.index = 1
     self.pass = 0
     self.passPlaced = 0
@@ -1011,7 +1085,7 @@ function Job:finish()
         local level = chaffInBox(self.fillType, band)
         if level > 0.5 then
             if self.baseline[edge] < 1 then
-                DensityMapHeightUtil.removeFromGroundByArea(band[1], band[2], band[3], band[4], band[5], band[6], self.fillType)
+                C.removeFromGround(self.fillType, band)
                 spilled = spilled + level
                 log("removed %.0f l spilled past the %s edge", level, edge)
             else
@@ -1020,9 +1094,32 @@ function Job:finish()
         end
     end
 
+    if plan.entry.heap ~= nil then
+        local heap = plan.entry.heap
+        heap.manureToDrop, heap.manureToPick = 0, 0
+        heap:updateTotalFillLevel(true)
+        local level = heap:getFillLevel(heap.fillTypeIndex) or 0
+        log("filled %s: %.0f l of manure, %.2f m high (%.0f l spill removed). Save the game to keep it.",
+            name, level, plan.height, spilled)
+        FarmDevHelper.notify(string.format("%s: %s l of manure, %.2f m high, inside the walls", name,
+            C.litres(level), plan.height))
+        return
+    end
+
     silo:updateFillLevel()
     if silo.fillLevel <= 0 then
         log("nothing landed inside %s; it is unchanged", name)
+        return
+    end
+
+    if plan.open then
+        -- left as the game leaves a pit being filled: chaff, rolled this much
+        -- of the way (the game lets you cover it once it is 100 % rolled)
+        silo:updateCompacting(silo.fillLevel * (plan.rolled or 0))
+        log("filled %s: %.0f l of chaff, %.2f m high, left open, %d%% rolled (%.0f l spill removed). Save the game to keep it.",
+            name, silo.fillLevel, plan.height, silo.compactedPercent or 0, spilled)
+        FarmDevHelper.notify(string.format("%s filled, left open and %d%% rolled: roll it and cover it", name,
+            silo.compactedPercent or 0))
         return
     end
 
@@ -1111,6 +1208,201 @@ function ShowJob:update(dt)
     end
 end
 
+-- draws a plan for SHOW_TIME; returns what the colours mean
+function C.showPlan(plan)
+    if FarmDevHelper.bunkerShow ~= nil then
+        g_currentMission:removeUpdateable(FarmDevHelper.bunkerShow)
+    end
+    FarmDevHelper.bunkerShow = ShowJob.new(plan)
+    g_currentMission:addUpdateable(FarmDevHelper.bunkerShow)
+    return string.format("showing %s for %d s: green = fill outline, yellow = heap top, red = end of the face, blue = wall strips. Walls: %s",
+        plan.entry.name, C.SHOW_TIME / 1000, plan.wallText)
+end
+
+function C.litres(value)
+    local text = string.format("%d", math.floor(value + 0.5))
+    text = text:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    return (text:gsub("^,", ""))
+end
+
+---------------------------------------------------------------------------
+-- manure heaps with walls (the game's manure pit): filled like a pit, with
+-- manure, after emptying. The heap counts what lies in its tip area.
+---------------------------------------------------------------------------
+
+-- the walls in plain words, without the area's own front/back/left/right
+-- (a manure heap's tip area starts at its back wall)
+function C.wallSummary(plan)
+    local count, open, lowest = 0, 0, nil
+    for _, edge in ipairs(EDGES) do
+        local wall = plan.walls[edge]
+        if wall ~= nil then
+            count = count + 1
+            if wall.top ~= nil and (lowest == nil or wall.top < lowest) then
+                lowest = wall.top
+            end
+        else
+            open = open + 1
+        end
+    end
+    local text = string.format("%d wall%s", count, count == 1 and "" or "s")
+    if lowest ~= nil then
+        text = text .. string.format(", %.2f m high", lowest)
+    end
+    if open == 1 then
+        text = text .. ", open at one end"
+    elseif open > 1 then
+        text = text .. string.format(", open on %d sides", open)
+    end
+    return text
+end
+
+-- a pit entry for a manure heap, or nil if it has no tip area
+function C.heapEntry(placeable, heap)
+    if heap == nil or heap.area == nil or not heap.area.isAvailable then
+        return nil
+    end
+    local sx, sy, sz = getWorldTranslation(heap.area.start)
+    local wx, wy, wz = getWorldTranslation(heap.area.width)
+    local hx, hy, hz = getWorldTranslation(heap.area.height)
+    return {
+        heap = heap,
+        placeable = placeable,
+        index = "manure",
+        fillType = heap.fillTypeIndex,
+        area = {sx = sx, sy = sy, sz = sz, dwx = wx - sx, dwy = wy - sy, dwz = wz - sz, dhx = hx - sx, dhy = hy - sy, dhz = hz - sz},
+        name = placeable:getName() or "?"
+    }
+end
+
+-- every manure heap with a tip area, for re-marking remembered ones
+function C.getHeaps()
+    local list = {}
+    local mission = g_currentMission
+    if mission == nil or mission.placeableSystem == nil then
+        return list
+    end
+    for _, placeable in ipairs(mission.placeableSystem.placeables) do
+        local spec = placeable.spec_manureHeap
+        local entry = spec ~= nil and C.heapEntry(placeable, spec.manureHeap) or nil
+        if entry ~= nil then
+            table.insert(list, entry)
+        end
+    end
+    return list
+end
+
+-- counts the heap again once the removed manure is gone from the map
+local HeapSettle = {}
+local HeapSettle_mt = Class(HeapSettle)
+
+function HeapSettle.new(heap)
+    local self = setmetatable({}, HeapSettle_mt)
+    self.heap = heap
+    self.timer = C.HEAP_SETTLE
+    return self
+end
+
+function HeapSettle:update(dt)
+    self.timer = self.timer - dt
+    if self.timer <= 0 then
+        g_currentMission:removeUpdateable(self)
+        self.heap.manureToDrop, self.heap.manureToPick = 0, 0
+        self.heap:updateTotalFillLevel(true)
+    end
+end
+
+-- empties a manure heap: its tip and clear areas, between its walls, in front
+-- of its open end and just past its walls; drops what the game still had to
+-- tip or pick up. Returns the litres taken away.
+function C.clearHeap(entry, quiet)
+    local heap = entry.heap
+    local ft = entry.fillType
+    local removed, stale = 0, 0
+    local function sweep(box)
+        if box ~= nil then
+            removed = removed + chaffInBox(ft, box)
+            stale = stale + C.removeFromGround(ft, box)
+        end
+    end
+    local a = entry.area
+    sweep({a.sx, a.sz, a.sx + a.dwx, a.sz + a.dwz, a.sx + a.dhx, a.sz + a.dhz})
+    local clear = heap.clearArea
+    if clear ~= nil and clear.isAvailable then
+        local sx, _, sz = getWorldTranslation(clear.start)
+        local wx, _, wz = getWorldTranslation(clear.width)
+        local hx, _, hz = getWorldTranslation(clear.height)
+        sweep({sx, sz, wx, wz, hx, hz})
+    end
+    local plan = C.makePlan(entry, nil, true)
+    if plan ~= nil then
+        sweep(plan.interior)
+        for _, edge in ipairs(EDGES) do
+            sweep(plan.bandHasWall[edge] and plan.nearBands[edge] or plan.bands[edge])
+        end
+    end
+    local queued = (heap.manureToDrop or 0) - (heap.manureToPick or 0)
+    heap.manureToDrop, heap.manureToPick = 0, 0
+    heap:updateTotalFillLevel(true)
+    g_currentMission:addUpdateable(HeapSettle.new(heap))
+    if not quiet then
+        log("emptied %s: %.0f l of manure taken away (%.0f l the game still had to tip dropped, %d cells of heap with no fill type cleared)",
+            entry.name, removed, math.max(queued, 0), stale)
+    end
+    return removed
+end
+
+-- fills a walled manure heap after emptying it. amount: {share = 0..1 of
+-- "just under the walls"}, {height = m} or {litres = l}. Returns the text and
+-- whether it was refused, or nil and why when the heap has no walls (then
+-- the game's own tipping is the way to fill it).
+function C.fillHeap(entry, amount)
+    if FarmDevHelper.bunkerJob ~= nil then
+        return "still filling a pit, wait a few seconds", true
+    end
+    local full, err = C.makePlan(entry, nil)
+    if full == nil then
+        return nil, err
+    end
+    local height = full.height
+    if amount.height ~= nil then
+        height = amount.height
+    elseif amount.litres ~= nil then
+        height = full.height * math.min(amount.litres / math.max(full.volume, 1), 1)
+    elseif amount.share ~= nil then
+        height = full.height * amount.share
+    end
+    if height < C.MIN_HEIGHT then
+        return string.format("%s: that is under %.1f m of manure; pick more, or empty it", entry.name, C.MIN_HEIGHT), true
+    end
+    local plan = full
+    if math.abs(height - full.height) > 0.005 then
+        plan = C.makePlan(entry, height, true)
+    end
+    -- a heap that holds less than the pit: lower until it fits
+    local capacity = entry.heap.capacity or math.huge
+    local tries = 0
+    while plan ~= nil and plan.volume > capacity and tries < 4 do
+        height = plan.height * capacity / plan.volume * 0.98
+        if height < C.MIN_HEIGHT then
+            return string.format("%s holds only %s l: too little to fill its pit", entry.name, C.litres(capacity)), true
+        end
+        plan = C.makePlan(entry, height, true)
+        tries = tries + 1
+    end
+    if plan == nil then
+        return full.wallText, true
+    end
+
+    C.clearHeap(entry)
+    C.ensureWallsBlock(plan)
+    C.remember(entry, plan)
+    FarmDevHelper.bunkerJob = Job.new(plan, 1000)
+    g_currentMission:addUpdateable(FarmDevHelper.bunkerJob)
+    return string.format("filling %s with manure to %.2f m (about %s l), it settles in a few seconds. %s",
+        entry.name, plan.height, C.litres(plan.volume), C.wallSummary(plan))
+end
+
 ---------------------------------------------------------------------------
 -- commands
 ---------------------------------------------------------------------------
@@ -1126,7 +1418,7 @@ function C.clear(entry)
         for edge, band in pairs(plan.bands) do
             if not plan.bandHasWall[edge] then
                 removed = removed + chaffInBox(silo.inputFillType, band)
-                DensityMapHeightUtil.removeFromGroundByArea(band[1], band[2], band[3], band[4], band[5], band[6], silo.inputFillType)
+                C.removeFromGround(silo.inputFillType, band)
             end
         end
     end
@@ -1161,6 +1453,23 @@ function C.run(...)
 
     arg = string.lower(string.trim(arg))
 
+    -- 'open' (and 'half'): leave the pit open to roll, instead of covered
+    local open, rolled = false, 0
+    local rest = {}
+    for word in string.gmatch(arg, "%S+") do
+        if word == "open" then
+            open = true
+        elseif word == "half" then
+            rolled = 0.5
+        else
+            table.insert(rest, word)
+        end
+    end
+    if rolled > 0 and not open then
+        return "'half' goes with 'open': bunkerFill open half (filled, left open, half rolled)"
+    end
+    arg = table.concat(rest, " ")
+
     if arg == "list" then
         for i, entry in ipairs(silos) do
             log("%d: %s", i, C.describe(entry))
@@ -1182,7 +1491,7 @@ function C.run(...)
     if arg == "forget" then
         C.forget(entry)
         -- give the area back to the game's own tip collision
-        local g = getGeometry(entry.silo)
+        local g = getGeometry(areaOf(entry))
         local minX, minZ, maxX, maxZ = math.huge, math.huge, -math.huge, -math.huge
         for _, wl in ipairs({{-3, -3}, {g.width + 3, -3}, {-3, g.length + 3}, {g.width + 3, g.length + 3}}) do
             local x, z = xzAt(g, wl[1], wl[2])
@@ -1240,13 +1549,7 @@ function C.run(...)
         local blocking = shareText(plan.strips) .. (C.isRemembered(entry) and " (kept blocking)" or " (not kept blocking)")
         log("walls blocking heaps now: %s", blocking)
         if arg == "show" then
-            if FarmDevHelper.bunkerShow ~= nil then
-                g_currentMission:removeUpdateable(FarmDevHelper.bunkerShow)
-            end
-            FarmDevHelper.bunkerShow = ShowJob.new(plan)
-            g_currentMission:addUpdateable(FarmDevHelper.bunkerShow)
-            return string.format("showing %s for %d s: green = fill outline, yellow = heap top, red = end of the face, blue = wall strips. Walls: %s",
-                entry.name, C.SHOW_TIME / 1000, plan.wallText)
+            return C.showPlan(plan)
         end
         return string.format("%s: would fill to %.2f m. Walls: %s. Blocking heaps: %s. %s",
             entry.name, plan.height, plan.wallText, blocking, table.concat(plan.toeText, ", "))
@@ -1256,7 +1559,7 @@ function C.run(...)
     if arg ~= "" then
         forcedHeight = tonumber(arg)
         if forcedHeight == nil then
-            return "usage: bunkerFill [height in m | gap <m> | edge <m> | walls | show | block | forget | clear | list]"
+            return "usage: bunkerFill [height in m] [open [half]] | gap <m> | edge <m> | walls | show | block | forget | clear | list"
         end
     end
 
@@ -1280,6 +1583,7 @@ function C.run(...)
     if plan == nil then
         return err
     end
+    plan.open, plan.rolled = open, rolled
     local delay = nil
     if refill then
         C.clear(entry)
@@ -1291,6 +1595,11 @@ function C.run(...)
 
     FarmDevHelper.bunkerJob = Job.new(plan, delay)
     g_currentMission:addUpdateable(FarmDevHelper.bunkerJob)
-    return string.format("%s %s to %.2f m (wall gap %.2f m, edge rounding %.2f m), it covers itself in a few seconds. Walls: %s",
-        delay ~= nil and "refilling" or "filling", entry.name, plan.height, plan.inside, plan.edgeDrop, plan.wallText)
+    local after = "it covers itself in a few seconds"
+    if open then
+        after = rolled > 0 and "left open and half rolled: roll it and cover it yourself"
+            or "left open, not rolled: roll it and cover it yourself"
+    end
+    return string.format("%s %s to %.2f m (wall gap %.2f m, edge rounding %.2f m), %s. Walls: %s",
+        delay ~= nil and "refilling" or "filling", entry.name, plan.height, plan.inside, plan.edgeDrop, after, plan.wallText)
 end

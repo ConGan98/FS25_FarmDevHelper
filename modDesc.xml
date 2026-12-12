@@ -14,9 +14,11 @@ Bale this field: the field is cut and its bales are left where a baler following
 
 Bring in a stack of bales: silage (black wrap), grass, hay or straw, any round or square size the game or a bale mod has, from 1 to 48 bales, stacked just in front of you: square bales flat, up to 3 high, round bales on their sides in a pyramid. Near a stack you brought in, new bales of the same kind can go on it, and the last bales brought in can be taken away again.
 
-Silage pit: fills the bunker silo nearest the camera with covered, fermented silage, refills it at another height, or empties it.
+Silage pit: fills the bunker silo nearest the camera with covered, fermented silage, or leaves it open and not rolled (or half rolled), ready for you to roll and cover. It can also refill a pit at another height, or empty it.
 
-Console: fdhMenu, fdhField, fdhBales (and fdhBales field, fdhBales undo), and bunkerFill (gap, edge, walls, show, block, forget, clear, list).
+Manure pit: fills or empties your nearest slurry tank, barn slurry pit or manure heap with slurry, manure or digestate: full, three quarters, half or a quarter. A walled manure heap is filled like a silage pit, flat to just under its walls and kept from showing through them, and emptying it also tidies manure the game piled past its walls.
+
+Console: fdhMenu, fdhField, fdhBales (and fdhBales field, fdhBales undo), bunkerFill (open, gap, edge, walls, show, block, forget, clear, list), and fdhManure.
 
 Some pits (the Highlands clamp) have thin walls that heap shows through. This mod keeps a filled pit's heap just off those walls, so leave it switched on while you use the pit. Save the game after using it.]]></en>
     </description>
@@ -27,6 +29,7 @@ Some pits (the Highlands clamp) have thin walls that heap shows through. This mo
         <sourceFile filename="scripts/BunkerFillCore.lua"/>
         <sourceFile filename="scripts/FieldDropCore.lua"/>
         <sourceFile filename="scripts/BaleStackCore.lua"/>
+        <sourceFile filename="scripts/ManureFillCore.lua"/>
         <sourceFile filename="scripts/FarmDevHelper.lua"/>
     </extraSourceFiles>
 

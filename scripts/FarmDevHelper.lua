@@ -5,7 +5,8 @@
 --     Cut this field and drop windrows   FieldDropCore.lua
 --     Bale this field                    BaleStackCore.lua (bales left on the field)
 --     Bring in a stack of bales          BaleStackCore.lua
---     Silage pit (nearest)               BunkerFillCore.lua
+--     Silage pit (nearest)               BunkerFillCore.lua (covered, or open to roll)
+--     Manure pit (nearest)               ManureFillCore.lua
 --
 --   Console:
 --     fdhMenu                                   open the menu
@@ -13,7 +14,8 @@
 --     fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
 --     fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]
 --     fdhBales undo                             take away the last bales brought in
---     bunkerFill [height|gap|edge|walls|show|block|forget|clear|list]
+--     bunkerFill [height] [open [half]] | gap|edge|walls|show|block|forget|clear|list
+--     fdhManure [slurry|manure|digestate] [full|75|50|25|empty|<litres>] | list
 --
 -- source() reads each file once per game session, so script changes need a
 -- game restart.
@@ -67,14 +69,21 @@ end
 ---------------------------------------------------------------------------
 
 M.BUNKER_ITEMS = {
-    {label = "Fill to just under the walls", arg = ""},
-    {label = "Fill (or refill) to 2.0 m", arg = "2.0"},
-    {label = "Fill (or refill) to 2.3 m", arg = "2.3"},
-    {label = "Fill (or refill) to 2.6 m", arg = "2.6"},
-    {label = "Fill (or refill) to 3.0 m", arg = "3.0"},
+    {label = "Fill to just under the walls", arg = "", fill = true},
+    {label = "Fill (or refill) to 2.0 m", arg = "2.0", fill = true},
+    {label = "Fill (or refill) to 2.3 m", arg = "2.3", fill = true},
+    {label = "Fill (or refill) to 2.6 m", arg = "2.6", fill = true},
+    {label = "Fill (or refill) to 3.0 m", arg = "3.0", fill = true},
     {label = "Empty the pit", arg = "clear"},
     {label = "Show its walls and plan for 30 s", arg = "show"}
 }
+-- how a filled pit is left
+M.BUNKER_FINISH = {
+    {label = "Covered: fermented silage, ready to open", arg = ""},
+    {label = "Open, not rolled: roll it and cover it yourself", arg = " open"},
+    {label = "Open, half rolled", arg = " open half"}
+}
+M.lastFinish = 1
 
 function M.openBunkerMenu()
     local labels = {}
@@ -84,8 +93,20 @@ function M.openBunkerMenu()
     M.choose("Silage pit", "Works on the bunker silo nearest the camera. More settings: bunkerFill in the console.",
         labels, function(index)
             M.lastBunker = index
-            local result = BunkerFillCore.run(M.BUNKER_ITEMS[index].arg)
-            M.notify(result or "done")
+            local item = M.BUNKER_ITEMS[index]
+            if not item.fill then
+                M.notify(BunkerFillCore.run(item.arg) or "done")
+                return
+            end
+            local finishLabels = {}
+            for i, finish in ipairs(M.BUNKER_FINISH) do
+                finishLabels[i] = finish.label
+            end
+            M.choose("Covered or open?", "Covered pits are fermented silage. An open pit is chaff, for rolling and covering yourself.",
+                finishLabels, function(finishIndex)
+                    M.lastFinish = finishIndex
+                    M.notify(BunkerFillCore.run(item.arg .. M.BUNKER_FINISH[finishIndex].arg) or "done")
+                end, M.lastFinish)
         end, M.lastBunker)
 end
 
@@ -93,7 +114,8 @@ M.MAIN_ITEMS = {
     {label = "Cut this field and drop windrows", open = function() FieldDropCore.openMenu() end},
     {label = "Bale this field (bales left where a baler drops them)", open = function() BaleStackCore.openFieldMenu() end},
     {label = "Bring in a stack of bales", open = function() BaleStackCore.openMenu() end},
-    {label = "Silage pit (nearest)", open = function() M.openBunkerMenu() end}
+    {label = "Silage pit (nearest)", open = function() M.openBunkerMenu() end},
+    {label = "Manure pit (nearest): slurry, manure or digestate", open = function() ManureFillCore.openMenu() end}
 }
 
 function M.openMenu()
@@ -175,6 +197,10 @@ function M:consoleBales(...)
     return BaleStackCore.consoleCommand(...)
 end
 
+function M:consoleManure(...)
+    return ManureFillCore.consoleCommand(...)
+end
+
 ---------------------------------------------------------------------------
 -- mod events
 ---------------------------------------------------------------------------
@@ -185,8 +211,10 @@ function M:loadMap()
         "[grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]")
     addConsoleCommand("fdhBales", "Brings in a stack of bales in front of you, or bales the field you stand in", "consoleBales", M,
         "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number] | undo")
-    addConsoleCommand("bunkerFill", "Fills the nearest bunker silo with covered, fermented silage", "consoleBunkerFill", M,
-        "[height|gap|edge|walls|show|block|forget|clear|list]")
+    addConsoleCommand("bunkerFill", "Fills the nearest bunker silo with covered, fermented silage (or open, to roll)", "consoleBunkerFill", M,
+        "[height] [open [half]] | gap|edge|walls|show|block|forget|clear|list")
+    addConsoleCommand("fdhManure", "Fills or empties your nearest slurry tank, manure heap or barn slurry pit", "consoleManure", M,
+        "[slurry|manure|digestate] [full|75|50|25|empty|<litres>] | list")
     BunkerFillCore.watched = nil
     BaleStackCore.reset()
     M.watchTimer = M.FIRST_WATCH_DELAY
@@ -236,6 +264,7 @@ function M:deleteMap()
     removeConsoleCommand("fdhField")
     removeConsoleCommand("fdhBales")
     removeConsoleCommand("bunkerFill")
+    removeConsoleCommand("fdhManure")
     if M.bunkerJob ~= nil then
         g_currentMission:removeUpdateable(M.bunkerJob)
         M.bunkerJob = nil
