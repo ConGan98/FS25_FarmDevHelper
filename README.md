@@ -36,6 +36,7 @@ heaps or windrows on the field, then drops the windrows.
 |---|---|
 | Grass | grass, hay, or nothing (cut only) |
 | Wheat, barley, oat (any crop with straw) | straw, or nothing (cut only) |
+| Oilseed rape (canola), soybean | straw, as a mower leaves it, or nothing (cut only) |
 | Any other crop | nothing (cut only) |
 | Nothing | grass, hay or straw, without cutting |
 
@@ -43,15 +44,23 @@ Then pick how to leave it:
 
 - **Spread over the whole field**
 - **Rows every 10 ft (3.05 m)**
-- **Rows every 10 ft, and a headland row round the outside**
 - **Rows every 30 ft (9.14 m)**
-- **Rows every 30 ft, and a headland row round the outside**
 
 Rows run the way you're facing. Each row holds what would have been cut either side of it, so the whole field
 gives about the same amount of grass or straw whichever spacing you pick.
 
-The headland row follows the field edge half a row spacing in, and the rows across stop where its strip starts.
-If a field is too narrow for rows inside the headland, the headland row takes the whole field.
+With rows, pick the **headland**: none, or 1 to 4 passes round the edge, as if it were mowed round first. Each
+pass leaves a row following the edge, one row spacing further in than the last (the first is half a spacing
+in), and the rows across the field stop where the headland ends. Four passes of 30 ft rows make a 120 ft
+headland.
+
+- Islands in the field (a copse, a pond) get a headland of their own: the passes go round them too, and the
+  rows stop where it ends.
+- Where the field is too narrow for a pass (a neck, an arm, an island close to the edge) the pass leaves that
+  bit out and goes on round the rest.
+- If the field is too narrow for rows inside the headland, the last pass takes the rest of the field.
+- A small field with no room for as many passes as you asked gets as many as fit, and the message says so.
+- Stray spikes in a map's field outline (a point drawn out and straight back) are ignored.
 
 Last, pick **how heavy a crop**, for bigger windrows:
 
@@ -66,9 +75,11 @@ come out wider as well as taller.
 ### Bale this field
 
 Stand in a field and pick what to bale. A grass field gives **silage bales** (black wrap, already fermented),
-**grass bales** (to wrap yourself) or **hay bales**, and a wheat, barley or oat field gives **straw bales**. A
+**grass bales** (to wrap yourself) or **hay bales**, and a wheat, barley, oat, oilseed rape or soybean field
+gives **straw bales**. A
 field with nothing growing can be given any of them. Then pick the rows the baler follows (every 10 ft or
-30 ft, with or without a headland row) and the bale size. Each size shows how many bales the field will give.
+30 ft), the headland (none, or 1 to 4 headland rows round the edge, which the baler goes round first) and the
+bale size. Each size shows how many bales the field will give.
 
 The tool cuts the field, as the windrow page does, and leaves the bales where a baler following the rows would
 drop them:
@@ -158,9 +169,10 @@ Open the console with `~`.
 | `fdhMenu` | opens the menu |
 | `fdhField` | shows what you can do on the field you're standing in |
 | `fdhField grass 30 headland` | cuts the field and drops grass in rows every 30 ft, with a headland row. Use `grass`, `hay`, `straw` or `cut`, then `spread`, `10` or `30`, and optionally `headland` |
+| `fdhField grass 30 h3` | the same with 3 headland rows round the edge. `h2`, `h3` and `h4` (or `30h3`, `headland 3`) give 2 to 4 |
 | `fdhField grass 30 x2` | the same with a heavier crop: twice as much in every row. Anything from `x0.5` to `x5` |
 | `fdhBales silage round 12` | brings in 12 round silage bales. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, the count, and optionally a size number (the command lists the sizes). Near a stack of the same bales it adds to it; add `new` for a new stack instead |
-| `fdhBales field silage round 30 headland` | bales the field you're standing in. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, `10` or `30` for the rows, optionally `headland`, and optionally a size number. The command lists the sizes with how many bales each would give |
+| `fdhBales field silage round 30 headland` | bales the field you're standing in. Use `silage`, `grass`, `hay` or `straw`, then `round` or `square`, `10` or `30` for the rows, optionally `headland` (or `h2`, `h3`, `h4` for 2 to 4 headland rows), and optionally a size number. The command lists the sizes with how many bales each would give |
 | `fdhBales undo` | takes away the last bales brought in |
 | `bunkerFill` | fills the nearest pit to just under its walls |
 | `bunkerFill 2.6` | fills the nearest pit to 2.6 m, or empties and refills a pit this mod filled |

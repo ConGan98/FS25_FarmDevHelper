@@ -8,7 +8,7 @@
     <description>
         <en><![CDATA[Single-player helper for setting up a farm quickly. Press Alt+Y on foot (change it under Controls) for the menu:
 
-Cut this field and drop windrows: stand in a grass, wheat, barley or oat field and it is cut, as a harvest would cut it, and its grass, hay or straw is left on the ground: spread over the field, or in rows every 10 ft or every 30 ft, running the way you are facing, with or without a headland row round the outside, and with a normal or a heavier crop (1.5, 2 or 3 times as much, for bigger windrows). On a bare field it drops grass, hay or straw without cutting.
+Cut this field and drop windrows: stand in a grass, wheat, barley, oat, oilseed rape or soybean field and it is cut, as a harvest would cut it, and its grass, hay or straw is left on the ground: spread over the field, or in rows every 10 ft or every 30 ft, running the way you are facing, with no headland or 1 to 4 headland rows round the outside (and round any islands), and with a normal or a heavier crop (1.5, 2 or 3 times as much, for bigger windrows). On a bare field it drops grass, hay or straw without cutting.
 
 Bale this field: the field is cut and its bales are left where a baler following the rows would drop them, as many as the field yields: silage (black wrap), grass, hay or straw, round or square, any size. They miss vehicles and bales already there, and can be taken away again.
 

@@ -68,7 +68,7 @@ B.PLAYER_CLEAR = 1.0 -- m round the player kept free of a field's bales
 B.job = nil
 B.stacks = {}        -- stacks brought in this session
 B.history = {}       -- each lot brought in, newest last: {stack, bales, text, time, adding}
-B.last = {material = 1, size = {}, count = 6, fieldMaterial = 1, fieldSpacing = 4}
+B.last = {material = 1, size = {}, count = 6, fieldMaterial = 1, fieldSpacing = 2, fieldHeadland = 2}
 
 local function log(fmt, ...)
     FarmDevHelper.log("bales: " .. fmt, ...)
@@ -639,7 +639,7 @@ function B.fieldSpots(paths, capacity)
     for _, path in ipairs(paths) do
         local points = path.points
         if not path.headland then
-            row = row + 1
+            row = path.row or (row + 1) -- the bits of a row cut by a neck go the same way
             if row % 2 == 0 then
                 local back = {}
                 for k = #points, 1, -1 do
@@ -806,8 +806,9 @@ local function rowsText(spacing)
 end
 
 -- field from FieldDropCore.findField, choice from B.fieldChoices, bale from
--- B.balesFor, spacing a row spacing from FieldDropCore.SPACINGS, (dx, dz) the
--- way the rows run. Cuts the field, then leaves the bales on it.
+-- B.balesFor, spacing a row spacing from FieldDropCore.SPACINGS (with any
+-- headland rows: FieldDropCore.withHeadland), (dx, dz) the way the rows run.
+-- Cuts the field, then leaves the bales on it.
 function B.startField(field, choice, bale, spacing, dx, dz)
     if B.job ~= nil then
         return false, "still bringing in bales, wait a moment"
@@ -832,7 +833,11 @@ function B.startField(field, choice, bale, spacing, dx, dz)
     if capacity <= 0 then
         return false, "that bale cannot hold " .. material.name
     end
-    local paths = FieldDropCore.rowPaths(field, spacing, dx, dz, choice.litresPerSqm)
+    local paths, _, passes = FieldDropCore.rowPaths(field, spacing, dx, dz, choice.litresPerSqm)
+    if passes < FieldDropCore.headlandPasses(spacing) then
+        -- the field had no room for them all: say how many there are
+        spacing = FieldDropCore.withHeadland(spacing, passes)
+    end
     local raw = B.fieldSpots(paths, capacity)
     if #raw == 0 then
         return false, string.format("%s is too small for one full bale", name)
@@ -1171,35 +1176,41 @@ function B.openFieldMenu()
         FarmDevHelper.choose("Rows", "The baler follows rows running the way you are facing now. Old heaps on the field are cleared first.",
             spacingLabels, function(spacingIndex)
                 B.last.fieldSpacing = spacingIndex
-                local spacing = spacings[spacingIndex]
-                local dx, dz = unit(g_localPlayer:getCurrentFacingDirection())
-                if dx == nil then
-                    notify("Farm Dev Helper: could not tell which way you are facing", true)
-                    return
-                end
-                local bales = B.balesFor(g_fillTypeManager:getFillTypeIndexByName(choice.material.fillType))
-                local paths = FieldDropCore.rowPaths(field, spacing, dx, dz, choice.litresPerSqm)
-                local sizeLabels = {}
-                for i, bale in ipairs(bales) do
-                    sizeLabels[i] = sizeLabel(bale) .. ": " .. countText(#B.fieldSpots(paths, B.capacityOf(bale, choice.material)))
-                end
-                local lastSize = B.last.size[choice.material.key]
-                if lastSize == nil or lastSize > #bales then
-                    lastSize = 1
-                end
-                FarmDevHelper.choose("Bale size", "Which " .. choice.material.name .. " bale? Each holds what the baler picks up along the rows.",
-                    sizeLabels, function(sizeIndex)
-                        B.last.size[choice.material.key] = sizeIndex
-                        local ok, result = B.startField(field, choice, bales[sizeIndex], spacing, dx, dz)
-                        notify(result, not ok)
-                    end, lastSize)
+                local rows = spacings[spacingIndex]
+                FarmDevHelper.choose("Headland", FieldDropCore.HEADLAND_TEXT .. " The baler goes round the headland first.",
+                    FieldDropCore.headlandLabels(rows), function(headlandIndex)
+                        B.last.fieldHeadland = headlandIndex
+                        local spacing = FieldDropCore.withHeadland(rows, headlandIndex - 1)
+                        local dx, dz = unit(g_localPlayer:getCurrentFacingDirection())
+                        if dx == nil then
+                            notify("Farm Dev Helper: could not tell which way you are facing", true)
+                            return
+                        end
+                        local bales = B.balesFor(g_fillTypeManager:getFillTypeIndexByName(choice.material.fillType))
+                        local paths = FieldDropCore.rowPaths(field, spacing, dx, dz, choice.litresPerSqm)
+                        local sizeLabels = {}
+                        for i, bale in ipairs(bales) do
+                            sizeLabels[i] = sizeLabel(bale) .. ": " .. countText(#B.fieldSpots(paths, B.capacityOf(bale, choice.material)))
+                        end
+                        local lastSize = B.last.size[choice.material.key]
+                        if lastSize == nil or lastSize > #bales then
+                            lastSize = 1
+                        end
+                        FarmDevHelper.choose("Bale size", "Which " .. choice.material.name .. " bale? Each holds what the baler picks up along the rows.",
+                            sizeLabels, function(sizeIndex)
+                                B.last.size[choice.material.key] = sizeIndex
+                                local ok, result = B.startField(field, choice, bales[sizeIndex], spacing, dx, dz)
+                                notify(result, not ok)
+                            end, lastSize)
+                    end, B.last.fieldHeadland)
             end, B.last.fieldSpacing)
     end, default)
 end
 
--- fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]
+-- fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number]
+-- (or 10h, 30h3; with no rows given, rows every 30 ft and a headland row)
 local function consoleField(words)
-    local usage = "usage: fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]"
+    local usage = "usage: fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number]"
     local field, err = FieldDropCore.findField()
     if field == nil then
         return err
@@ -1218,29 +1229,36 @@ local function consoleField(words)
         return string.format("%s, %s: %s. %s", name, crop ~= nil and ("growing " .. crop) or "nothing growing",
             #keys > 0 and ("it can give " .. table.concat(keys, ", ") .. " bales") or "nothing to bale", usage)
     end
-    local wantRound, rows, headland, pick = true, nil, false, 1
+    local wantRound, rows, passes, pick = true, nil, nil, 1
     for i = 3, #words do
         local word = words[i]
+        local headlandRows, headland = FieldDropCore.headlandWord(word)
         if word == "round" or word == "square" then
             wantRound = word == "round"
         elseif word == "10" or word == "30" then
             rows = word
-        elseif word == "10h" or word == "30h" then
-            rows, headland = string.sub(word, 1, 2), true
-        elseif word == "headland" or word == "h" then
-            headland = true
+        elseif headland ~= nil then
+            rows, passes = headlandRows or rows, headland
         elseif tonumber(word) ~= nil then
             pick = math.floor(tonumber(word))
         else
             return "not understood: " .. word .. ". " .. usage
         end
     end
-    local key = rows == nil and "30h" or (rows .. (headland and "h" or ""))
+    if passes ~= nil and (passes < 1 or passes > FieldDropCore.MAX_HEADLAND) then
+        return string.format("headland rows are 1 to %d. %s", FieldDropCore.MAX_HEADLAND, usage)
+    end
+    if rows == nil then
+        rows, passes = "30", passes or 1
+    end
     local spacing = nil
     for _, s in ipairs(rowSpacings()) do
-        if s.key == key then
-            spacing = s
+        if s.key == rows then
+            spacing = FieldDropCore.withHeadland(s, passes)
         end
+    end
+    if spacing == nil then
+        return "rows must be 10 or 30. " .. usage
     end
 
     local matching = {}
@@ -1268,7 +1286,7 @@ local function consoleField(words)
 end
 
 -- fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
--- fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]
+-- fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number]
 -- fdhBales undo
 function B.consoleCommand(...)
     local words = {}
@@ -1286,7 +1304,7 @@ function B.consoleCommand(...)
         end
     end
     local usage = "usage: fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new], "
-        .. "fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number], or fdhBales undo"
+        .. "fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number], or fdhBales undo"
     if g_currentMission == nil or not g_currentMission:getIsServer() then
         return "fdhBales only works in a single-player game or on the host"
     end

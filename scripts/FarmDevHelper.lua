@@ -10,9 +10,9 @@
 --
 --   Console:
 --     fdhMenu                                   open the menu
---     fdhField [grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]
+--     fdhField [grass|hay|straw|cut] [spread|10|30] [headland|h2|h3|h4] [x1.5|x2|x3]
 --     fdhBales <silage|grass|hay|straw> [round|square] [count] [size number] [new]
---     fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number]
+--     fdhBales field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number]
 --     fdhBales undo                             take away the last bales brought in
 --     bunkerFill [height] [open [half]] | gap|edge|walls|show|block|forget|clear|list
 --     fdhManure [slurry|manure|digestate] [full|75|50|25|empty|<litres>] | list
@@ -208,9 +208,9 @@ end
 function M:loadMap()
     addConsoleCommand("fdhMenu", "Opens the Farm Dev Helper menu (Alt+Y on foot)", "consoleMenu", M)
     addConsoleCommand("fdhField", "Cuts the field you stand in and drops windrows", "consoleField", M,
-        "[grass|hay|straw|cut] [spread|10|30] [headland] [x1.5|x2|x3]")
+        "[grass|hay|straw|cut] [spread|10|30] [headland|h2|h3|h4] [x1.5|x2|x3]")
     addConsoleCommand("fdhBales", "Brings in a stack of bales in front of you, or bales the field you stand in", "consoleBales", M,
-        "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | field <silage|grass|hay|straw> [round|square] [10|30] [headland] [size number] | undo")
+        "<silage|grass|hay|straw> [round|square] [count] [size number] [new] | field <silage|grass|hay|straw> [round|square] [10|30] [headland|h2|h3|h4] [size number] | undo")
     addConsoleCommand("bunkerFill", "Fills the nearest bunker silo with covered, fermented silage (or open, to roll)", "consoleBunkerFill", M,
         "[height] [open [half]] | gap|edge|walls|show|block|forget|clear|list")
     addConsoleCommand("fdhManure", "Fills or empties your nearest slurry tank, manure heap or barn slurry pit", "consoleManure", M,
